@@ -22,6 +22,7 @@ class ReaderPager extends StatefulWidget {
     this.onBoundary,
     this.onImageDoubleTap,
     this.localImagePath,
+    this.imageTransform,
   });
 
   final ReaderController controller;
@@ -40,6 +41,9 @@ class ReaderPager extends StatefulWidget {
 
   /// 插图本地缓存路径查询（ReaderController.imagePathOf）。
   final LocalImagePathResolver? localImagePath;
+
+  /// 插图的像素变换查询（ReaderController.planOf）。
+  final ImageTransformResolver? imageTransform;
 
   @override
   State<ReaderPager> createState() => ReaderPagerState();
@@ -264,6 +268,7 @@ class ReaderPagerState extends State<ReaderPager>
         },
         onImageDoubleTap: widget.onImageDoubleTap,
         localImagePath: widget.localImagePath,
+        imageTransform: widget.imageTransform,
       ),
     );
     if (shadow) {

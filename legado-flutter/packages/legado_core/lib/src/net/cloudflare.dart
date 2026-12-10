@@ -262,13 +262,26 @@ class HostVerification {
 ///   HttpOnly 值拼出来的串，语义不对）；
 /// - `content-length` / `host` / `connection`：由连接层生成，手填会让
 ///   WebView 的请求异常；
-/// - `accept-encoding`：交给浏览器协商，手动填 `br` 之类它未必解得了。
+/// - `accept-encoding`：交给浏览器协商，手动填 `br` 之类它未必解得了；
+/// - `user-agent`：**必须剔除，且不允许在浏览器侧改成书源的值**。
+///   浏览器发出的 UA 串与 `Sec-CH-UA` / `Sec-CH-UA-Platform` /
+///   `navigator.userAgentData` 是同一份身份的两个视图。只换 UA 串（不管是通过
+///   请求头还是 `setUserAgentString`），Client Hints 仍是引擎真实值，两者自相
+///   矛盾 —— Cloudflare 会判定为伪装，**人机验证永远过不去**：挑战页刷出、用户
+///   点完又回到挑战页，无限循环。实测：同一页面原生 UA 4 秒内过，仅覆盖 UA
+///   串则 35 秒后仍停在挑战页。
+///
+///   所以浏览器的 UA 一律用引擎原生值；登录/验证完成后由宿主把
+///   `navigator.userAgent` 回填给抓取层（`ChallengeState.setUserAgent`），
+///   `cf_clearance` 绑定的就是同一个串。抓取侧用书源 UA 属于另一回事：
+///   那条链路没有 Client Hints，不存在自相矛盾。
 const Set<String> _browserUnsafeHeaders = {
   'cookie',
   'content-length',
   'host',
   'connection',
   'accept-encoding',
+  'user-agent',
 };
 
 Map<String, String> browserSafeHeaders(Map<String, String> headers) {
@@ -307,7 +320,23 @@ class ChallengeState {
   Map<String, String> get userAgentOverrides =>
       Map<String, String>.unmodifiable(_uaOverrides);
 
-  String? userAgentFor(String host) => _uaOverrides[host.toLowerCase()];
+  String? userAgentFor(String host) {
+    final key = host.toLowerCase();
+    final direct = _uaOverrides[key];
+    if (direct != null) return direct;
+    // 子域回退父域：Cloudflare 的 zone 覆盖整个域，`www` 上验证得到的 UA
+    // 对 `api.www` / `m` 等子域同样有效。不回退的话，书源把页面和接口放在
+    // 不同子域时，接口请求会用默认 UA，凭证立刻作废。
+    var rest = key;
+    var idx = rest.indexOf('.');
+    while (idx > 0 && idx < rest.length - 1) {
+      rest = rest.substring(idx + 1);
+      final ua = _uaOverrides[rest];
+      if (ua != null) return ua;
+      idx = rest.indexOf('.');
+    }
+    return null;
+  }
 
   void setUserAgent(String host, String? ua) {
     final key = host.toLowerCase();
@@ -390,7 +419,9 @@ class CloudflareGuard {
   void apply(ChallengeRequest request, ChallengeSolution solution) {
     final cookie = solution.cookie;
     if (cookie != null && cookie.trim().isNotEmpty) {
-      store.importCookieHeader(request.uri, cookie);
+      // cf_clearance 是整站凭证（Cloudflare 下发时带 Path=/）。验证页可能停在
+      // 深层路径，按 URI 默认 path 落地会让其它路径的后续请求带不上它。
+      store.importCookieHeader(request.uri, cookie, path: '/');
     }
     final ua = solution.userAgent;
     if (ua != null && ua.isNotEmpty) {

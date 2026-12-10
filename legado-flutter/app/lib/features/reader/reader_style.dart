@@ -211,6 +211,16 @@ class ReaderStyle {
     math.max(1, viewport.height - pagePadding.vertical - footerHeight),
   );
 
+  /// 键盘上下键每次滚动的距离：三行正文。
+  ///
+  /// 按视口夹一层上下限——小字号时三行太短（按一下几乎看不出动），
+  /// 大字号或矮窗口时三行又可能超过半屏，一按就跳得找不着位置。
+  double keyScrollStep(double viewportHeight) {
+    final threeLines = fontSize * lineHeight * 3;
+    if (viewportHeight <= 0) return threeLines;
+    return threeLines.clamp(viewportHeight / 6, viewportHeight / 2);
+  }
+
   ReaderTypography get typography => ReaderTypography(
     fontSize: fontSize,
     lineHeight: lineHeight,

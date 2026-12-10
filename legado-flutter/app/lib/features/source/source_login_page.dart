@@ -2,17 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/bridge/legado_client.dart';
+import '../../core/webview/webview_bridge.dart';
 import 'source_api.dart';
+import 'source_login_webview_page.dart';
 
 /// 书源登录面板。
 ///
 /// 三种登录方式在界面上表现不同，但共用同一套字段：
 ///
 /// - `js` / `request`：填表单 → 点「登录」，core 执行脚本或按 URL 规则发请求；
-/// - `page`：core 只能给出登录页地址，用户去浏览器登录后把请求头粘回来；
+/// - `page`：直接打开内嵌浏览器登录（Android / Windows / iOS），点「完成」
+///   自动读回 cookie（含 HttpOnly）；面板只作为「取消后回到这里」的落脚点；
 /// - `header`：没有 loginUrl，只能粘贴请求头。
 ///
-/// 「粘贴请求头」始终可用：它是 page 方式在没有内嵌浏览器时唯一的落地路径。
+/// 「手动粘贴请求头」始终可用，但只作为兜底（站点风控太严、WebView 加载不出来
+/// 时用），有内嵌浏览器时默认折叠，避免误以为它是唯一入口。
 class SourceLoginPage extends StatefulWidget {
   const SourceLoginPage({super.key, required this.sourceId});
 
@@ -32,6 +36,12 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   String? _error;
   String? _message;
   Map<String, dynamic>? _probe;
+
+  /// `page` 方式自动打开过内嵌浏览器没有。
+  ///
+  /// 只自动弹一次：用户从登录页点「取消」后停在面板上，再由按钮手动进入，
+  /// 否则每次回到面板都会被立刻弹回去。
+  bool _autoOpened = false;
 
   @override
   void initState() {
@@ -58,6 +68,17 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         _profile = profile;
         _loading = false;
       });
+      // 对齐原版 `SourceLoginActivity`：`loginUi` 为空、`loginUrl` 是普通网页
+      // 时直接进内嵌浏览器，不再让用户先看一屏面板、再点一次按钮。
+      // 配了登录表单的源例外——原版这时弹表单，自动跳走会把表单跳掉。
+      final hasForm = ((profile['fields'] as List?) ?? const []).isNotEmpty;
+      if (!_autoOpened &&
+          !hasForm &&
+          '${profile['kind']}' == 'page' &&
+          WebViewBridge.supported) {
+        _autoOpened = true;
+        await _login();
+      }
     } on LegadoError catch (e) {
       if (!mounted) return;
       setState(() {
@@ -88,8 +109,11 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       if (!mounted) return;
       final message = '${result['message'] ?? ''}';
       final openUrl = '${result['openUrl'] ?? ''}';
+      // 打开内嵌浏览器时，内核那句「去浏览器登录再把请求头粘回来」已经过时，
+      // 显示出来只会让人以为还是旧流程。
+      final opensInApp = openUrl.isNotEmpty && WebViewBridge.supported;
       setState(() {
-        _message = message.isEmpty ? null : message;
+        _message = message.isEmpty || opensInApp ? null : message;
         _probe = null;
       });
       if (openUrl.isNotEmpty) {
@@ -153,6 +177,32 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
 
   Future<void> _showOpenUrl(String url) async {
     if (!mounted) return;
+
+    // 支持内置浏览器的平台（Android / Windows）直接开 WebView 登录：
+    // 点「完成」后自动读回含 HttpOnly 的 cookie。
+    // 其余平台保留「复制地址 + 粘贴请求头」的兜底路径。
+    if (WebViewBridge.supported) {
+      final headers = await SourceApi.loginHeaders(widget.sourceId);
+      if (!mounted) return;
+      final result = await Navigator.of(context).push<Map<String, dynamic>>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => SourceLoginWebViewPage(
+            sourceId: widget.sourceId,
+            sourceName: '${_profile?['sourceName'] ?? '书源登录'}',
+            loginUrl: url,
+            headers: headers,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (result != null && result.isNotEmpty) {
+        final message = '${result['message'] ?? ''}';
+        _snack(message.isEmpty ? '完成' : message);
+      }
+      return;
+    }
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -269,7 +319,13 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Icon(kind == 'page' ? Icons.open_in_browser : Icons.login),
-          label: Text(kind == 'page' ? '获取登录地址' : '登录'),
+          label: Text(
+            kind != 'page'
+                ? '登录'
+                : WebViewBridge.supported
+                    ? '打开登录页'
+                    : '获取登录地址',
+          ),
         ),
         if (buttons.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -301,15 +357,36 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           _probeCard(_probe!),
         ],
         const Divider(height: 32),
-        const Text('粘贴请求头', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 6),
+        _headerSection(kind),
+      ],
+    );
+  }
+
+  /// 手动粘贴请求头。
+  ///
+  /// 有内嵌浏览器的平台上它只是兜底（站点风控太严、WebView 加载不出来时用），
+  /// 默认折叠；`header` 方式没有 loginUrl，它是唯一入口，保持展开。
+  Widget _headerSection(String kind) {
+    final expanded = kind == 'header';
+    final scheme = Theme.of(context).colorScheme;
+    return ExpansionTile(
+      initiallyExpanded: expanded,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      title: const Text(
+        '手动粘贴请求头',
+        style: TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        expanded ? '该书写源没有配置登录地址，只能从浏览器复制请求头' : '兜底方式：从浏览器复制请求头',
+        style: TextStyle(fontSize: 12, color: scheme.outline),
+      ),
+      children: [
         Text(
           '从浏览器开发者工具的「网络」面板复制某次请求的请求头，整段粘贴即可。'
           '只要包含 Cookie 那一行；UA / Referer 也会一并用于抓取。',
-          style: TextStyle(
-            fontSize: 12,
-            color: Theme.of(context).colorScheme.outline,
-          ),
+          style: TextStyle(fontSize: 12, color: scheme.outline),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -355,7 +432,9 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     final kindLabel = switch (kind) {
       'js' => '脚本登录（loginUrl 带 JS）',
       'request' => '接口登录（loginUrl 是 URL 规则）',
-      'page' => '网页登录（需人工在浏览器完成）',
+      'page' => WebViewBridge.supported
+          ? '网页登录（内嵌浏览器）'
+          : '网页登录（需人工在浏览器完成）',
       _ => '仅支持粘贴请求头',
     };
     return Card(

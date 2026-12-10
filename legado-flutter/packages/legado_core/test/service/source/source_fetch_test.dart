@@ -9,6 +9,7 @@ import 'package:legado_core/src/net/net.dart';
 import 'package:legado_core/src/service/reader/reader_module.dart';
 import 'package:legado_core/src/service/shelf/shelf_module.dart';
 import 'package:legado_core/src/service/source/source_fetch_module.dart';
+import 'package:legado_core/src/service/source/source_fetch_service.dart';
 import 'package:legado_core/src/service/source/source_module.dart';
 import 'package:legado_core/src/store/store.dart';
 import 'package:test/test.dart';
@@ -24,6 +25,9 @@ void main() {
   late Registry registry;
   late HttpServer server;
   late String base;
+
+  /// 「概率性拦截」端点用：记录每个路径被打了几次。
+  final flakyHits = <String, int>{};
 
   /// 「更新目录 / 刷新详情」用例会在测试中改写这两个页面，模拟站点更新。
   late String tocRefreshHtml;
@@ -165,6 +169,28 @@ void main() {
         await request.response.close();
         return;
       }
+      // 概率性拦截：第 1 次 403 挑战、第 2 次才给正文（实测 Cloudflare 站点
+      // 对同一凭证会这样抽样，与规则无关）。5xx 端点模拟「1 字节 500」。
+      if (path == '/flaky/1' || path == '/flaky500') {
+        final hit = (flakyHits[path] ?? 0) + 1;
+        flakyHits[path] = hit;
+        if (hit == 1) {
+          request.response.statusCode = path == '/flaky500' ? 500 : 403;
+          if (path == '/flaky/1') {
+            request.response.headers.set('cf-mitigated', 'challenge');
+          }
+          request.response.write('');
+          await request.response.close();
+          return;
+        }
+        request.response.write('<div id="content">重试后正文</div>');
+        await request.response.close();
+        return;
+      }
+      // `java.cacheFile` 的下载源：同一 URL 只该被下过一次（第二次读盘）。
+      if (path == '/lib.js') {
+        flakyHits[path] = (flakyHits[path] ?? 0) + 1;
+      }
       final body = switch (path) {
         '/search' => searchHtml,
         // 真实书源大多把整个查询串当书名关键词；这个端点只在 q 恰好等于
@@ -195,6 +221,8 @@ void main() {
         '/toc/rev' => tocRevHtml,
         '/book/init' => infoHtmlInit,
         '/api' => '{"api":1}',
+        // 远程 JS 库：模拟公开书源用 `java.cacheFile` 拉脚本的场景。
+        '/lib.js' => '甲::/a?page={{page}}&&乙::/b',
         '/ch/1' => '<div id="content">正文一</div>',
         // 标题只在正文页才完整的源（ruleContent.title）。
         '/ch/named' =>
@@ -413,6 +441,69 @@ void main() {
     expect(kinds.single['url'], contains('/explore'));
   });
 
+  test('JSON 分组项：url 为空要保留，并带出 flex 样式', () async {
+    // 原版用「url 为空 + layout_flexBasisPercent: 1」画分组小标题，
+    // 之前 core 把空 url 的项直接丢掉，分组线在 Flutter 端整组消失。
+    final id = await addSource(
+      exploreUrl: jsonEncode([
+        {
+          'title': '排行榜',
+          'url': '',
+          'style': {'layout_flexBasisPercent': 1, 'layout_flexGrow': 1},
+        },
+        {'title': '热销榜', 'url': '$base/explore?page={{page}}'},
+        {
+          'title': '分类',
+          'url': '',
+          'style': {'layout_flexBasisPercent': 1, 'layout_wrapBefore': true},
+        },
+        {
+          'title': '玄幻',
+          'url': '$base/explore?kind=1',
+          'style': {'layout_flexBasisPercent': 0.5},
+        },
+      ]),
+    );
+    final kinds = await callList('Source.ExploreKinds', [id]);
+
+    expect(kinds.length, 4, reason: '分组标题不能被过滤掉');
+    expect(kinds[0]['title'], '排行榜');
+    expect(kinds[0]['group'], isTrue);
+    expect((kinds[0]['style'] as Map)['layout_flexBasisPercent'], 1);
+    expect((kinds[0]['style'] as Map)['layout_flexGrow'], 1);
+
+    expect(kinds[1]['group'], isFalse);
+    expect(kinds[1]['url'], contains('/explore'));
+    // 没写 style 的项返回默认值，App 端不必再判空。
+    expect((kinds[1]['style'] as Map)['layout_flexBasisPercent'], -1);
+
+    expect(kinds[2]['group'], isTrue);
+    expect((kinds[2]['style'] as Map)['layout_wrapBefore'], isTrue);
+    expect((kinds[3]['style'] as Map)['layout_flexBasisPercent'], 0.5);
+  });
+
+  test('文本分类：没有 :: 的整行是分组标题', () async {
+    // 超星式文本里，作者用一行纯标题做分割。
+    final id = await addSource(
+      exploreUrl: '排行榜\n热销::$base/explore?page={{page}}&&分类\n玄幻::$base/explore?kind=1',
+    );
+    final kinds = await callList('Source.ExploreKinds', [id]);
+
+    expect(kinds.map((k) => k['title']).toList(), ['排行榜', '热销', '分类', '玄幻']);
+    expect(kinds.map((k) => k['group']).toList(), [true, false, true, false]);
+    expect(kinds[1]['url'], contains('/explore'));
+  });
+
+  test('Source.Explore 传空 url 时跳过没有地址的分组标题', () async {
+    final id = await addSource(
+      exploreUrl: '排行榜\n热销::$base/explore?page={{page}}',
+    );
+    // 以前回落的是 kinds.first.url（空串）→ 请求空前缀，必然 0 条。
+    final results = await callList('Source.Explore', [id, '', 1]);
+    expect(results.length, 2);
+    expect(results.first['name'], '搜索书名');
+  });
+
   test('<js> exploreUrl：先执行脚本再按 && / :: 切分类（超星式）', () async {
     // 超星把分类地址用脚本拼出来：标题::URL&&标题::URL，URL 自带
     // ,{...} 内嵌选项与 {{page}} 分页占位符。
@@ -441,7 +532,7 @@ list.map(a=>a[0]+u1+a[1]+u2).join("&&")
   test('真实超星 exploreUrl：<js> 脚本执行后切出全部 60+ 分类', () async {
     // 直接拿书源市场里的超星完整脚本，验证箭头函数/map/join/正则 replace
     // 都能被引擎执行（这是书源真实依赖的能力）。
-    final js = File('test/fixtures/chaoxing_explore.txt').readAsStringSync();
+    final js = _fixture('chaoxing_explore.txt').readAsStringSync();
     final id = await addSource(exploreUrl: js);
     final kinds = await callList('Source.ExploreKinds', [id]);
 
@@ -477,6 +568,18 @@ list.map(a=>a[0]+u1+a[1]+u2).join("&&")
     expect(kinds[1]['title'], '都市');
   });
 
+  test('@js: exploreUrl 输出分组 JSON 时同样保留 style', () async {
+    final id = await addSource(
+      exploreUrl:
+          r'''@js:'[{"title":"排行榜","url":"","style":{"layout_flexBasisPercent":1}},{"title":"热销","url":"/a?page={{page}}"}]' ''',
+    );
+    final kinds = await callList('Source.ExploreKinds', [id]);
+    expect(kinds.length, 2);
+    expect(kinds[0]['group'], isTrue);
+    expect((kinds[0]['style'] as Map)['layout_flexBasisPercent'], 1);
+    expect(kinds[1]['group'], isFalse);
+  });
+
   test('<js> exploreUrl 执行失败时不把脚本文本当分类', () async {
     final id = await addSource(
       exploreUrl: r'<js>throw new Error("boom")</js>',
@@ -499,6 +602,147 @@ list.map(a=>a[0]+u1+a[1]+u2).join("&&")
     expect(kinds[0]['title'], '科幻');
     expect(kinds[0]['url'], contains('/k?page'));
     expect(kinds[1]['title'], '武侠');
+  });
+
+  // ── 发现分类落盘缓存（对齐原版 ACache("explore")） ─────────────────
+
+  /// 读 `caches` 表里的值（未过期才算命中）。
+  String? cachedValue(String key) =>
+      store.daos.cache.getValid(key, DateTime.now().millisecondsSinceEpoch);
+
+  /// `caches` 表里所有发现分类缓存键。
+  List<String> exploreCacheKeys() => [
+        for (final row in store.daos.db.select(
+          "select `key` from `caches` where `key` glob 'explore_*'",
+        ))
+          '${row['key']}',
+      ];
+
+  test('JS 形态 exploreUrl 的结果落盘：二次调用不重跑脚本，刷新后重跑', () async {
+    // 脚本每次执行都把计数 +1；只有「真的执行了」才会变。
+    final js = '''<js>
+var n = (cache.getInt('run_counter') || 0) + 1;
+cache.put('run_counter', n);
+'甲::/a?page={{page}}&&乙::/b'
+</js>''';
+    final id = await addSource(exploreUrl: js);
+
+    final first = await callList('Source.ExploreKinds', [id]);
+    expect(first.map((k) => k['title']), ['甲', '乙']);
+    expect(cachedValue('run_counter'), '1');
+    // 落盘证据：caches 表里有一行 explore_ 键（原版存 ACache 文件）。
+    expect(exploreCacheKeys(), hasLength(1));
+
+    // 第二次：命中缓存，脚本不再执行（计数不变）。
+    final second = await callList('Source.ExploreKinds', [id]);
+    expect(second.map((k) => k['title']), ['甲', '乙']);
+    expect(cachedValue('run_counter'), '1');
+
+    // 「刷新」清掉内存 + 落盘，再解析必须重跑脚本。
+    await call('Source.ClearExploreCache', [id]);
+    expect(exploreCacheKeys(), isEmpty);
+    await callList('Source.ExploreKinds', [id]);
+    expect(cachedValue('run_counter'), '2');
+  });
+
+  test('静态 exploreUrl 不落盘：文本本身就是结果', () async {
+    final id = await addSource(exploreUrl: '甲::$base/explore?page={{page}}');
+    final kinds = await callList('Source.ExploreKinds', [id]);
+    expect(kinds.single['title'], '甲');
+    expect(exploreCacheKeys(), isEmpty);
+  });
+
+  test('保存书源改了 exploreUrl 会清掉旧分类缓存', () async {
+    final id = await addSource(exploreUrl: "<js>'甲::/a'</js>");
+    await callList('Source.ExploreKinds', [id]);
+    expect(exploreCacheKeys(), hasLength(1));
+
+    final raw =
+        jsonDecode('${(await call('Source.Get', [id]) as Map)['raw']}')
+            as Map<String, Object?>;
+    raw['exploreUrl'] = "<js>'丙::/c'</js>";
+    await call('Source.Save', [
+      id,
+      '测试源',
+      '小说',
+      base,
+      '',
+      jsonEncode(raw),
+      true,
+      0,
+    ]);
+    expect(exploreCacheKeys(), isEmpty);
+  });
+
+  test('删除书源会清掉源变量与分类缓存', () async {
+    final id = await addSource(exploreUrl: "<js>'甲::/a'</js>");
+    await callList('Source.ExploreKinds', [id]);
+    store.daos.cache.put('v_${base}_token', 'abc');
+    expect(cachedValue('v_${base}_token'), 'abc');
+
+    await call('Source.Delete', [id]);
+    expect(cachedValue('v_${base}_token'), isNull);
+    expect(exploreCacheKeys(), isEmpty);
+  });
+
+  test('cache.get 对过期条目按未命中处理', () async {
+    // deadline 已过的行：读取侧必须当没有（原版 CacheManager.get 同义）。
+    store.daos.cache.put(
+      'expired_key',
+      'old',
+      deadline: DateTime.now().millisecondsSinceEpoch - 1000,
+    );
+    final id = await addSource(
+      exploreUrl: r"""@js:cache.get('expired_key') || '没读到::/none'""",
+    );
+    final kinds = await callList('Source.ExploreKinds', [id]);
+    expect(kinds.single['title'], '没读到');
+  });
+
+  test('java.cacheFile 下载后落盘复用：清分类缓存也不重新下载', () async {
+    final id = await addSource(
+      // 公开书源的真实写法：把远程脚本拉下来当分类文本。
+      exploreUrl: r"@js:java.cacheFile(source.bookSourceUrl + '/lib.js')",
+    );
+    flakyHits.remove('/lib.js');
+    final first = await callList('Source.ExploreKinds', [id]);
+    expect(first.map((k) => k['title']), ['甲', '乙']);
+    expect(flakyHits['/lib.js'], 1);
+    // 文件落在 `<home>/cache/js`，URL→路径的映射记在 caches 表。
+    final jsDir = Directory('${home.path}/cache/js');
+    expect(jsDir.existsSync(), isTrue);
+    expect(jsDir.listSync().whereType<File>().length, 1);
+
+    // 清掉分类缓存 → 脚本重跑，但 cacheFile 读磁盘，不再发请求。
+    await call('Source.ClearExploreCache', [id]);
+    final second = await callList('Source.ExploreKinds', [id]);
+    expect(second.map((k) => k['title']), ['甲', '乙']);
+    expect(flakyHits['/lib.js'], 1);
+  });
+
+  test('重启后仍从落盘读到分类，脚本不重跑', () async {
+    final js = '''<js>
+var n = (cache.getInt('run_counter') || 0) + 1;
+cache.put('run_counter', n);
+'甲::/a&&乙::/b'
+</js>''';
+    final id = await addSource(exploreUrl: js);
+    await callList('Source.ExploreKinds', [id]);
+    expect(cachedValue('run_counter'), '1');
+
+    // 新 service 实例 = 新进程：内存 memo 是空的，只剩 caches 表里的落盘结果。
+    final fresh = SourceFetchService(
+      daos: store.daos,
+      shelf: shelf.service,
+      homeDir: home.path,
+    );
+    try {
+      final kinds = await fresh.exploreKinds(id);
+      expect(kinds.map((k) => k.title), ['甲', '乙']);
+      expect(cachedValue('run_counter'), '1'); // 脚本没有重跑
+    } finally {
+      fresh.close();
+    }
   });
 
   test('Search 用 CSS 规则解析搜索结果', () async {
@@ -794,6 +1038,31 @@ list.map(a=>a[0]+u1+a[1]+u2).join("&&")
       '$base/ch/1',
     );
     expect(plain.title, isNull);
+  });
+
+  test('正文页被概率性挑战 / 5xx 拦截时自动重试', () async {
+    await addContentSource('');
+    final source = fetchModule.service.sourceByUrl(base)!;
+
+    // 第 1 次 403 + cf-mitigated: challenge，第 2 次给正文。
+    flakyHits.clear();
+    final challenged = await fetchModule.service.fetchContent(
+      source,
+      '$base/book/1',
+      '$base/flaky/1',
+    );
+    expect(challenged.html, contains('重试后正文'));
+    expect(flakyHits['/flaky/1'], 2);
+
+    // 第 1 次 500（站点反爬时常见的空响应），第 2 次给正文。
+    flakyHits.clear();
+    final broken = await fetchModule.service.fetchContent(
+      source,
+      '$base/book/1',
+      '$base/flaky500',
+    );
+    expect(broken.html, contains('重试后正文'));
+    expect(flakyHits['/flaky500'], 2);
   });
 
   test('java.startBrowserAwait：验证后回填 cookie 并重抓正文', () async {
@@ -1396,4 +1665,25 @@ list.map(a=>a[0]+u1+a[1]+u2).join("&&")
     final c = await callList('Source.Search', [srcC, '关键词', 1]);
     expect(c, isNotEmpty);
   });
+}
+
+/// 定位 `test/fixtures/<name>`。
+///
+/// `dart test` 的 cwd 随调用方式而变（包根 `packages/legado_core` 或仓库根），
+/// 写死相对路径会让「从仓库根跑」时找不到 fixture 而假失败
+/// （`-j 1` 全量跑就是这么挂的）。
+File _fixture(String name) {
+  var dir = Directory.current;
+  for (var depth = 0; depth < 6; depth++) {
+    for (final candidate in <File>[
+      File('${dir.path}/test/fixtures/$name'),
+      File('${dir.path}/packages/legado_core/test/fixtures/$name'),
+    ]) {
+      if (candidate.existsSync()) return candidate;
+    }
+    final parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  throw StateError('找不到 fixture $name（cwd=${Directory.current.path}）');
 }

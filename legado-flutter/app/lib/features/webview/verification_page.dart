@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:legado_core/legado_core.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/bridge/legado_client.dart';
 import '../../core/webview/webview_bridge.dart';
 
-/// 内置浏览器验证页。
+/// 内置浏览器验证页（Android / Windows 共用）。
 ///
 /// 对齐原版 `WebViewActivity` + `WebViewModel.saveVerificationResult`：
 /// - 用被拦截请求的请求头加载页面（换了头很多站点直接 403）；
@@ -15,6 +15,9 @@ import '../../core/webview/webview_bridge.dart';
 /// - 用 `!!window._cf_chl_opt` 判断当前是不是 Cloudflare 挑战页，
 ///   **挑战过完之后**自动收尾（原版就是这个行为）；
 /// - 用户点「完成」时把 `outerHTML` + cookie + UA 一起交回内核。
+///
+/// 引擎差异由 `flutter_inappwebview` 抹平：Android 走系统 WebView，
+/// Windows 走 WebView2（CompositionController 纹理渲染，内嵌进 Flutter 组件树）。
 class VerificationPage extends StatefulWidget {
   const VerificationPage({super.key, required this.request});
 
@@ -25,7 +28,7 @@ class VerificationPage extends StatefulWidget {
 }
 
 class _VerificationPageState extends State<VerificationPage> {
-  late final WebViewController _controller;
+  InAppWebViewController? _controller;
 
   int _progress = 0;
   String _url = '';
@@ -35,7 +38,7 @@ class _VerificationPageState extends State<VerificationPage> {
   bool _sawChallenge = false;
   bool _solved = false;
 
-  /// 收尾只能走一次：`onPageFinished` 会连续触发，重复 pop 会把上一页也弹掉。
+  /// 收尾只能走一次：`onLoadStop` 会连续触发，重复 pop 会把上一页也弹掉。
   bool _finishing = false;
   String? _error;
 
@@ -43,50 +46,23 @@ class _VerificationPageState extends State<VerificationPage> {
   void initState() {
     super.initState();
     _url = widget.request.uri.toString();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (value) {
-            if (mounted) setState(() => _progress = value);
-          },
-          onPageStarted: (url) {
-            if (mounted) setState(() => _url = url);
-          },
-          onPageFinished: (url) => _afterPageLoaded(url),
-          onWebResourceError: (error) {
-            // 子资源（图片/脚本）失败很常见，只有主文档失败才算页面错误。
-            if (error.isForMainFrame != true) return;
-            if (mounted) setState(() => _error = error.description);
-          },
-        ),
-      );
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _error = null);
-    await _controller.loadRequest(
-      widget.request.uri,
-      // 空 map 是允许的：浏览器会用默认头。
-      headers: widget.request.headers,
-    );
   }
 
   /// 每完成一次主文档加载：回填 cookie → 判定挑战是否已过。
   Future<void> _afterPageLoaded(String url) async {
-    if (_finishing || !mounted) return;
+    final controller = _controller;
+    if (controller == null || _finishing || !mounted) return;
     final uri = Uri.tryParse(url);
     if (uri == null) return;
 
-    final cookie = await WebViewBridge.cookies(_controller, uri);
-    final userAgent = await WebViewBridge.userAgent(_controller);
+    final cookie = await WebViewBridge.cookies(controller, uri);
+    final userAgent = await WebViewBridge.userAgent(controller);
     if (cookie != null && cookie.trim().isNotEmpty) {
       await _pushCookie(uri, cookie, userAgent);
     }
     if (!mounted || _finishing) return;
 
-    final challenge = await _isChallengePage();
+    final challenge = await WebViewBridge.isCloudflareChallenge(controller);
     if (!mounted || _finishing) return;
 
     if (challenge) {
@@ -97,18 +73,6 @@ class _VerificationPageState extends State<VerificationPage> {
     if (_sawChallenge && !_solved) {
       setState(() => _solved = true);
       await _finish();
-    }
-  }
-
-  Future<bool> _isChallengePage() async {
-    try {
-      final value = await _controller.runJavaScriptReturningResult(
-        '!!(window._cf_chl_opt)',
-      );
-      return jsBooleanValue(value);
-    } catch (_) {
-      // 页面还没建好 DOM，或脚本被 CSP 拦了：当作「不是挑战页」。
-      return false;
     }
   }
 
@@ -129,12 +93,18 @@ class _VerificationPageState extends State<VerificationPage> {
   Future<void> _finish() async {
     if (_finishing) return;
     _finishing = true;
+    final controller = _controller;
     final uri = Uri.tryParse(_url) ?? widget.request.uri;
-    final html = await WebViewBridge.html(_controller);
-    final cookie = await WebViewBridge.cookies(_controller, uri);
-    final userAgent = await WebViewBridge.userAgent(_controller);
-    if (cookie != null && cookie.trim().isNotEmpty) {
-      await _pushCookie(uri, cookie, userAgent);
+    String? html;
+    String? cookie;
+    String? userAgent;
+    if (controller != null) {
+      html = await WebViewBridge.html(controller);
+      cookie = await WebViewBridge.cookies(controller, uri);
+      userAgent = await WebViewBridge.userAgent(controller);
+      if (cookie != null && cookie.trim().isNotEmpty) {
+        await _pushCookie(uri, cookie, userAgent);
+      }
     }
     if (!mounted) return;
     Navigator.of(context).pop(
@@ -151,6 +121,19 @@ class _VerificationPageState extends State<VerificationPage> {
     if (_finishing) return;
     _finishing = true;
     Navigator.of(context).pop(const BrowserVerificationResult(skipped: true));
+  }
+
+  /// 重新用原始请求头加载（点「重试」时）。
+  Future<void> _load() async {
+    final controller = _controller;
+    if (controller == null) return;
+    setState(() => _error = null);
+    await controller.loadUrl(
+      urlRequest: URLRequest(
+        url: WebUri(widget.request.uri.toString()),
+        headers: widget.request.headers,
+      ),
+    );
   }
 
   Future<void> _copyLink() async {
@@ -189,7 +172,7 @@ class _VerificationPageState extends State<VerificationPage> {
             IconButton(
               tooltip: '刷新',
               icon: const Icon(Icons.refresh),
-              onPressed: () => _controller.reload(),
+              onPressed: () => _controller?.reload(),
             ),
             IconButton(
               tooltip: '复制链接',
@@ -233,7 +216,34 @@ class _VerificationPageState extends State<VerificationPage> {
                 ),
               ),
             Expanded(
-              child: WebViewWidget(controller: _controller),
+              child: InAppWebView(
+                initialUrlRequest: URLRequest(
+                  url: WebUri(widget.request.uri.toString()),
+                  headers: widget.request.headers,
+                ),
+                initialSettings: InAppWebViewSettings(
+                  javaScriptEnabled: true,
+                  supportZoom: true,
+                  // 有些站点的验证码靠自动播放/媒体触发，别让用户手势卡住。
+                  mediaPlaybackRequiresUserGesture: false,
+                ),
+                onWebViewCreated: (controller) => _controller = controller,
+                onLoadStart: (controller, url) {
+                  if (mounted && url != null) setState(() => _url = url.toString());
+                },
+                onProgressChanged: (controller, progress) {
+                  if (mounted) setState(() => _progress = progress);
+                },
+                onLoadStop: (controller, url) {
+                  if (url == null) return;
+                  _afterPageLoaded(url.toString());
+                },
+                onReceivedError: (controller, request, error) {
+                  // 子资源（图片/脚本）失败很常见，只有主文档失败才算页面错误。
+                  if (request.isForMainFrame != true) return;
+                  if (mounted) setState(() => _error = error.description);
+                },
+              ),
             ),
             SafeArea(
               top: false,

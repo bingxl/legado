@@ -6,6 +6,7 @@
 library;
 
 export 'analyze_rule.dart';
+export 'explore_kind_style.dart';
 export 'html_rule.dart';
 export 'json_path_rule.dart';
 export 'regex_rule.dart';

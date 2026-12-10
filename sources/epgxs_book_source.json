@@ -1,0 +1,58 @@
+[
+  {
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://epgxs.net",
+    "bookSourceName": "第一版主网",
+    "bookSourceGroup": "小说",
+    "bookSourceComment": "epgxs.net 文本小说源（bookSourceType=0）。首页/搜索/详情/目录/正文均为服务端直出 HTML，UTF-8，直连 200，无 Cloudflare/WAF 质询。搜索 GET /search/?searchkey= 中文用 java.encodeURI，参数名是 searchkey 不是 q；站点忽略 page，搜索结果一页给全。书籍详情与搜索结果统一用 /bookcv/<id>/；注意 /books/<id>/ 是另一套编号，指向不同书，bookUrlPattern 故只匹配 /bookcv/。目录在 /html/<id>/，每页 20 章，select[data-catalog-range] option@value 列出全部页地址，nextTocUrl 依此并发抓完所有页（实测 85 章）。正文 /html/<cat>/<id>/<chapter>.html，单章按 5 页拆成 _2/_5.html，nextContentUrl 用 a#next_url[href*=_]@href 只跟本章分页，最后一页是「下一章」不带下划线故自动停。正文含 /zi/*.png 字形图片（以图代字）；content 规则已用 ## 正则把每个 img 替换为 src 的文件名文本（不含网址），例如 r3.png，便于纯文本阅读。封面只有 *s.jpg 小图，大图 404。站点对短时间连续请求会返回 429，故设 concurrentRate=3/1000 限速。验证 2026-12-02：搜索命中、详情字段齐全、目录 85 章、正文多页拼接命中。",
+    "enabled": true,
+    "enabledExplore": true,
+    "bookUrlPattern": "^https?://(www\\.)?epgxs\\.net/bookcv/\\d+/?$",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36\"}",
+    "concurrentRate": "3/1000",
+    "searchUrl": "/search/?searchkey={{java.encodeURI(key)}}&page={{page}}",
+    "exploreUrl": "玄幻::/sort/1/{{page}}/\n武侠::/sort/2/{{page}}/\n都市::/sort/3/{{page}}/\n历史::/sort/4/{{page}}/\n侦探::/sort/5/{{page}}/\n网游::/sort/6/{{page}}/\n科幻::/sort/7/{{page}}/\n恐怖::/sort/8/{{page}}/",
+    "ruleSearch": {
+      "bookList": ".layout.layout-col3 .item",
+      "name": "dt a@text",
+      "author": "dt span@text",
+      "intro": "dd a@text",
+      "coverUrl": ".image img@src",
+      "bookUrl": "dt a@href"
+    },
+    "ruleExplore": {
+      "bookList": ".layout.layout-col3 .item",
+      "name": "dt a@text",
+      "author": "dt span@text",
+      "intro": "dd a@text",
+      "coverUrl": ".image img@src",
+      "bookUrl": "dt a@href"
+    },
+    "ruleBookInfo": {
+      "name": ".detail-box .info .top h1@text",
+      "author": ".detail-box .info .fix p:contains(作者) a@text",
+      "kind": ".detail-box .info .fix p:contains(类别)@text##类别：##",
+      "intro": ".detail-box .desc.xs-hidden@text",
+      "lastChapter": ".row-section .section-list li:first-child a@text",
+      "updateTime": ".detail-box .info .fix p:contains(最后更新)@text##最后更新：##",
+      "wordCount": ".detail-box .info .fix p:contains(字数)@text##字数：##",
+      "coverUrl": ".detail-box .imgbox img@src",
+      "tocUrl": ".actions a.button:contains(全部目录)@href"
+    },
+    "ruleToc": {
+      "chapterList": "ul#td-chapters li",
+      "chapterName": "a@text",
+      "chapterUrl": "a@href",
+      "nextTocUrl": "select[data-catalog-range] option@value"
+    },
+    "ruleContent": {
+      "content": "#article.content@html##<img[^>]*src=['\"][^'\"]*/([^'\"/?]+)(?:[?][^'\"]*)?['\"][^>]*>##$1",
+      "title": ".reader-main h1.title@text",
+      "nextContentUrl": "a#next_url[href*=_]@href"
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000,
+    "lastUpdateTime": 1796210611001
+  }
+]

@@ -17,7 +17,8 @@ import 'dart:convert';
 
 import 'package:logging/logging.dart';
 
-import '../../domain/domain.dart';
+// 领域层也有个同名的 `Cookie`（设置项），这里要的是网络层的 cookie 模型。
+import '../../domain/domain.dart' hide Cookie;
 import '../../kernel/errors.dart';
 import '../../net/net.dart';
 import '../../rules/rules.dart';
@@ -201,6 +202,19 @@ class LoginService {
       _daos.sourceLogin.get(_fetch.requireSource(sourceId).bookSourceUrl)?.header ??
       '';
 
+  /// 加载网页登录页时应带的请求头（书源 `header` + 用户粘贴的请求头）。
+  ///
+  /// 对齐原版 `SourceLoginViewModel.headerMap = source.getHeaderMap(true)`：
+  /// 很多站点缺 UA / Referer 直接 403，登录页必须按书源配置加载。
+  /// 复用 [SourceFetchService.headersOf]，与真实抓取用的是同一份合并结果。
+  ///
+  /// **剔除 `Cookie` 等连接层/浏览器自己管的头**：浏览器有自己的 cookie jar，
+  /// 手工塞一段旧 cookie 串会与它冲突（旧值可能是过期会话），而且这段串的
+  /// 语义也不对——它不含 HttpOnly 项。登录页要的是「干净地重新登录一次」。
+  Future<Map<String, String>> loginHeaders(int sourceId) async =>
+      browserSafeHeaders(await _fetch.headersOfAsync(_fetch.requireSource(sourceId)));
+
+
   // ----------------------------------------------------------------------
   // 写
   // ----------------------------------------------------------------------
@@ -298,6 +312,148 @@ class LoginService {
       message: loggedIn
           ? '已保存请求头并导入 cookie'
           : '已保存请求头，但没有解析出 cookie（请确认包含 Cookie: 行）',
+      cookieMask: _cookieMask(source),
+    );
+  }
+
+  /// 网页登录完成后，把内置浏览器读回的 cookie 与 UA 导入内核。
+  ///
+  /// 与 [saveHeader] 的区别：这里的 cookie 来自 WebView 的
+  /// `CookieManager.getCookies()`，**含 HttpOnly 项**（登录态通常就是它），
+  /// 而 JS 的 `document.cookie` 读不到。
+  ///
+  /// [jarJson] 是浏览器返回的**结构化 cookie 数组**（JSON 串），每项含
+  /// `name/value/domain/path/secure/httpOnly/expiresMs`。有它时按浏览器真实
+  /// 作用域逐条落地——`getCookies` 的扁平串丢掉了 domain/path，硬套书源地址
+  /// 会让父域 cookie 变成 host-only，子域请求就再也带不上了。
+  ///
+  /// [cookie] 是扁平串，用于两种兜底：宿主没给 jar、或 jar 里没有一条能命中
+  /// 书源地址（登录发生在 SSO/跳板机域名上）。
+  ///
+  /// 三个必须成套的动作（缺一条都会表现为「登录过了但抓取仍被挑战」）：
+  ///
+  /// 1. **整体替换本站 cookie**：`removeAll` 先清掉旧值。浏览器是权威来源，
+  ///    新旧同名项同时进 `Cookie` 头时，站点按第一条取，很可能还是旧会话
+  ///    （用户之前「粘贴请求头」导入的那批就属于这种残留）。
+  /// 2. **UA 与 cookie 一起落**：Cloudflare 的 `cf_clearance` 与 UA 绑定，
+  ///    登录页用的是 WebView 的 UA，抓取必须用同一个，否则凭证直接作废。
+  /// 3. **清掉粘贴请求头里的 `Cookie` 行**：显式 `Cookie` 头优先级高于
+  ///    CookieStore（见 `LegadoHttpClient._buildHeaders`），留着旧值会把刚导入
+  ///    的登录态整个顶掉。
+  Future<LoginResultView> importWebCookies(
+    int sourceId,
+    String cookie,
+    String userAgent, {
+    String jarJson = '',
+  }) async {
+    final source = _fetch.requireSource(sourceId);
+    final siteUri = Uri.tryParse(source.bookSourceUrl);
+    if (siteUri == null || siteUri.host.isEmpty) {
+      throw LegadoException(
+        ErrorCode.invalid,
+        '书源地址非法: ${source.bookSourceUrl}',
+      );
+    }
+    final jar = _parseJar(jarJson);
+    final text = cookie.trim();
+    if (jar.isEmpty && text.isEmpty) {
+      return LoginResultView(
+        ok: false,
+        loggedIn: _hasCookie(source),
+        message: '浏览器没有返回 cookie，请确认已登录后再点「完成」',
+        cookieMask: _cookieMask(source),
+      );
+    }
+
+    // 1. 浏览器是权威来源：先清掉本站（含父子域）旧 cookie。
+    _fetch.net.cookies.removeAll(siteUri);
+
+    var usedJar = false;
+    if (jar.isNotEmpty) {
+      for (final item in jar) {
+        _fetch.net.cookies.put(item);
+      }
+      usedJar = true;
+    }
+    // 结构化 cookie 没有一条覆盖书源地址（登录发生在 SSO / 跳板域名上），
+    // 或宿主只给了扁平串：按书源地址落地，保证后续抓取至少带得上。
+    if (text.isNotEmpty && !_jarCovers(jar, siteUri.host)) {
+      _fetch.net.cookies.importCookieHeader(siteUri, text, path: '/');
+      usedJar = false;
+    }
+
+    // 2. UA 必须与登录会话一致（cf_clearance 绑定 UA）。
+    final ua = userAgent.trim();
+    if (ua.isNotEmpty) {
+      final hosts = <String>{
+        siteUri.host.toLowerCase(),
+        for (final c in jar) c.domain.toLowerCase(),
+      };
+      for (final host in hosts) {
+        if (host.isNotEmpty) _fetch.net.guard.state.setUserAgent(host, ua);
+      }
+    }
+
+    // 3. 这份 cookie 由 CookieStore 管了，粘贴头里的旧 Cookie 行必须删掉。
+    _dropPastedCookieLine(source);
+
+    await _fetch.persistCookies();
+    final loggedIn = _hasCookie(source);
+    _daos.sourceLogin.put(
+      SourceLoginRecord(
+        bookSourceUrl: source.bookSourceUrl,
+        header: _daos.sourceLogin.get(source.bookSourceUrl)?.header ?? '',
+        info: loggedIn ? '网页登录完成' : '网页登录已导入 cookie',
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    return LoginResultView(
+      ok: true,
+      loggedIn: loggedIn,
+      message: loggedIn
+          ? '登录成功，cookie 与 UA 已保存'
+          : (usedJar
+              ? 'cookie 已保存，但没有一条命中书源地址（登录可能发生在子域/跳板页）'
+              : 'cookie 已保存，但未检测到登录态'),
+      cookieMask: _cookieMask(source),
+    );
+  }
+
+  /// 网页登录完成后，导入浏览器 localStorage 里的凭证（如 Bearer token）。
+  ///
+  /// 站点（alicesw 等）把登录态放在 `localStorage.access_token` 而非 cookie，
+  /// 抓取靠 `Authorization: Bearer <token>`。原版靠书源脚本 `java.webView`
+  /// 读 localStorage 再 `java.put` 持久化；本端在 WebView 登录页直接读后
+  /// 走这里落地到 `v_<sourceUrl>_<key>` —— 与 `java.put` 同一存储键，
+  /// 书源 header 的 `@js:` 规则即可用 `java.get('access_token')` 读到。
+  ///
+  /// 传空 map 表示清除这些凭证（换账号时避免旧 token 残留）。
+  Future<LoginResultView> importWebTokens(
+    int sourceId,
+    Map<String, String> tokens,
+  ) async {
+    final source = _fetch.requireSource(sourceId);
+    final prefix = 'v_${source.bookSourceUrl}_';
+    for (final entry in tokens.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      final value = entry.value.trim();
+      if (value.isEmpty) {
+        _daos.cache.delete('$prefix$key');
+      } else {
+        _daos.cache.put('$prefix$key', value);
+      }
+    }
+    final hasToken = tokens.values.any((v) => v.trim().isNotEmpty);
+    final record = _daos.sourceLogin.get(source.bookSourceUrl) ??
+        SourceLoginRecord(bookSourceUrl: source.bookSourceUrl);
+    record.info = hasToken ? '网页登录完成（含 token）' : '网页登录已导入 cookie';
+    record.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    _daos.sourceLogin.put(record);
+    return LoginResultView(
+      ok: true,
+      loggedIn: hasToken || _hasCookie(source),
+      message: hasToken ? '登录凭证已保存' : '本地凭证已清除',
       cookieMask: _cookieMask(source),
     );
   }
@@ -575,8 +731,104 @@ class LoginService {
     return '';
   }
 
-  bool _hasCookie(BookSource source) {
-    final uri = Uri.tryParse(source.bookSourceUrl);
+  /// jar 里是否存在覆盖 [host] 的 cookie（同域、父域、子域都算）。
+  bool _jarCovers(List<Cookie> jar, String host) {
+    final target = host.toLowerCase();
+    for (final c in jar) {
+      final d = c.domain.toLowerCase();
+      if (d.isEmpty) continue;
+      if (d == target ||
+          target.endsWith('.$d') ||
+          d.endsWith('.$target')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 解析 WebView 回传的结构化 cookie 数组（JSON 串）。
+  ///
+  /// 非法项逐条跳过：一条畸形 cookie 不该让整份登录态作废（浏览器同样逐条丢弃）。
+  List<Cookie> _parseJar(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return const [];
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      return const [];
+    }
+    if (decoded is! List) return const [];
+    final out = <Cookie>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final name = '${item['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      final rawDomain = '${item['domain'] ?? ''}'.trim().toLowerCase();
+      final domain = rawDomain.startsWith('.')
+          ? rawDomain.substring(1)
+          : rawDomain;
+      if (domain.isEmpty) continue;
+      final rawPath = '${item['path'] ?? ''}'.trim();
+      final expiresMs = item['expiresMs'];
+      final expires = expiresMs is num && expiresMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(expiresMs.toInt())
+          : null;
+      final sameSite = item['sameSite'];
+      out.add(Cookie(
+        name: name,
+        value: '${item['value'] ?? ''}',
+        domain: domain,
+        // hostOnly 由宿主按「域是否等于页面 host」判断（见 WebViewBridge）：
+        // 浏览器返回的域里，带前导点的是域 cookie，与页面同名的按 host-only。
+        hostOnly: item['hostOnly'] == true,
+        path: rawPath.startsWith('/') ? rawPath : '/',
+        expires: expires,
+        secure: item['secure'] == true,
+        httpOnly: item['httpOnly'] == true,
+        sameSite: sameSite is String && sameSite.trim().isNotEmpty
+            ? sameSite.trim()
+            : null,
+      ));
+    }
+    return out;
+  }
+
+  /// 去掉粘贴请求头里的 `Cookie:` 行。
+  ///
+  /// 用户先用「粘贴请求头」登录、后来改用内嵌浏览器时，两者会叠加：
+  /// `_sourceHeaders` 把粘贴头并进每个请求，而显式 `cookie` 在
+  /// `LegadoHttpClient._buildHeaders` 里优先级最高——旧会话于是顶掉刚导入的
+  /// 新 cookie，表现就是「登录过了但抓取仍被要求验证」。cookie 已由
+  /// CookieStore 管理，这里只保留 UA / Referer 等其余头。
+  void _dropPastedCookieLine(BookSource source) {
+    final record = _daos.sourceLogin.get(source.bookSourceUrl);
+    if (record == null) return;
+    final kept = <String>[];
+    var dropped = false;
+    for (final line in record.header.split(RegExp(r'\r?\n'))) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final idx = trimmed.indexOf(':');
+      final key = idx <= 0 ? '' : trimmed.substring(0, idx).trim().toLowerCase();
+      if (key == 'cookie') {
+        dropped = true;
+        continue;
+      }
+      kept.add(trimmed);
+    }
+    if (!dropped) return;
+    _daos.sourceLogin.put(
+      SourceLoginRecord(
+        bookSourceUrl: source.bookSourceUrl,
+        header: kept.join('\n'),
+        info: record.info,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  bool _hasCookie(BookSource source) {    final uri = Uri.tryParse(source.bookSourceUrl);
     if (uri == null) return false;
     return _fetch.net.cookies.cookiesFor(uri).isNotEmpty;
   }

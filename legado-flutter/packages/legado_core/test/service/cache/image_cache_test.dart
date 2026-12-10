@@ -19,6 +19,23 @@ import 'package:test/test.dart';
 /// 图片章缓存：正文之外还要把图片二进制落盘，否则离线只能看到失效地址。
 /// 对齐原版 `CacheBook.download()` + `BookHelp.saveImages()`。
 void main() {
+  group('imageRequestHeaders', () {
+    test('默认用图片自身 origin 作 Referer', () {
+      final h = ImageCacheService.imageRequestHeaders('https://cdn.test/a.jpg');
+      expect(h['Referer'], 'https://cdn.test/');
+    });
+
+    test('漫蛙图床用来源站 Referer（自身 origin 会 403）', () {
+      final h = ImageCacheService.imageRequestHeaders('https://s1.gimg.top/abc');
+      expect(h['Referer'], 'https://manwame.com/');
+    });
+
+    test('非法地址不伪造 Referer', () {
+      final h = ImageCacheService.imageRequestHeaders('not a url');
+      expect(h.containsKey('Referer'), isFalse);
+    });
+  });
+
   group('ImageCacheService', () {
     late Directory home;
     late HttpServer server;

@@ -137,6 +137,7 @@ class CacheService {
                   index,
                   imageUrls,
                   cancel: token,
+                  origin: book.origin,
                 ) ??
                 0;
           } finally {

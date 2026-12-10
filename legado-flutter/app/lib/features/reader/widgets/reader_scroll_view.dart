@@ -24,6 +24,7 @@ class ReaderScrollView extends StatefulWidget {
     this.onBoundary,
     this.onImageDoubleTap,
     this.localImagePath,
+    this.imageTransform,
   });
 
   final ReaderController controller;
@@ -39,6 +40,9 @@ class ReaderScrollView extends StatefulWidget {
 
   /// 插图本地缓存路径查询（ReaderController.imagePathOf）。
   final LocalImagePathResolver? localImagePath;
+
+  /// 插图的像素变换查询（ReaderController.planOf）。
+  final ImageTransformResolver? imageTransform;
 
   @override
   State<ReaderScrollView> createState() => ReaderScrollViewState();
@@ -141,6 +145,26 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     final clamped = index.clamp(0, controller.pageCount - 1);
     controller.jumpToPage(clamped);
     _jumpTo(clamped);
+  }
+
+  /// 键盘上下键：按像素平滑滚动（步长见 `ReaderStyle.keyScrollStep`）。
+  ///
+  /// 小步滚动不跨章——否则按住方向键一路滚到章末会莫名其妙换章。
+  /// 只有「已经在章末/章首再按同方向」才衔接下一章，和整屏翻页的手感一致。
+  Future<void> scrollByStep(double dy) async {
+    if (!_scroll.hasClients || dy == 0) return;
+    final max = _scroll.position.maxScrollExtent;
+    final atBoundary = dy > 0 ? _scroll.offset >= max - 1 : _scroll.offset <= 1;
+    if (atBoundary) {
+      _crossBoundary(dy > 0 ? 1 : -1);
+      return;
+    }
+    final target = (_scroll.offset + dy).clamp(0.0, max);
+    await _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+    );
   }
 
   /// 键盘/点击翻页：按一屏高度平滑滚动。
@@ -290,6 +314,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                   },
                   onImageDoubleTap: widget.onImageDoubleTap,
                   localImagePath: widget.localImagePath,
+                  imageTransform: widget.imageTransform,
                 ),
               ),
             ),

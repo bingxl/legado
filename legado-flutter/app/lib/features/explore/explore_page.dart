@@ -4,6 +4,7 @@ import '../../core/bridge/legado_client.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/router/routes.dart';
 import 'explore_api.dart';
+import 'widgets/explore_kind_flex.dart';
 
 /// 发现页（对应原版 `ui/main/explore/ExploreFragment`）。
 ///
@@ -80,8 +81,7 @@ class _ExplorePageState extends State<ExplorePage> {
         _sources = list;
         _loading = false;
         // 书源列表变了，原来的展开项可能已经不在列表里。
-        if (_expandedId != null &&
-            !list.any((s) => _idOf(s) == _expandedId)) {
+        if (_expandedId != null && !list.any((s) => _idOf(s) == _expandedId)) {
           _expandedId = null;
         }
       });
@@ -214,7 +214,6 @@ class _ExplorePageState extends State<ExplorePage> {
     Offset anchor,
   ) async {
     final id = _idOf(source);
-    final url = '${source['url'] ?? ''}';
     final hasLogin = source['hasLoginUrl'] == true;
     // 纯发现源没有搜索地址，点了「搜索」内核会直接报错，所以不显示这一项。
     final hasSearch = source['hasSearchUrl'] != false;
@@ -250,10 +249,12 @@ class _ExplorePageState extends State<ExplorePage> {
         await _moveTop(id);
         break;
       case '登录':
+        // 登录页只认 `sourceId`。原版 Kotlin 传的是 `key`（书源地址）+
+        // `type`，照抄过来会让路由取不到 id 而默认成 0 → 内核报「书源不存在」。
         Navigator.pushNamed(
           context,
           RouteNames.sourceLogin,
-          arguments: {'key': url, 'type': 'bookSource'},
+          arguments: {'sourceId': id},
         );
         break;
       case '搜索':
@@ -300,10 +301,22 @@ class _ExplorePageState extends State<ExplorePage> {
 
   /// 刷新分类。
   ///
-  /// 原版清的是书源侧的 exploreKinds 缓存；core 目前没有暴露这个方法，
-  /// 这里退化成「丢掉本地缓存重新解析」，效果等价于重新拉一遍分类。
+  /// 原版 `clearExploreKindsCache()` 清的是**内核**缓存（含 JS 输出落盘的那份），
+  /// 所以必须先调 `Source.ClearExploreCache` 再重新解析；只丢 UI 本地缓存
+  /// 会读到同一份旧结果，表现为「点了刷新没反应」。
   Future<void> _refreshKinds(int id) async {
     setState(() => _kinds.remove(id));
+    try {
+      await ExploreApi.clearKindsCache(id);
+    } on LegadoError catch (e) {
+      if (!mounted) return;
+      _toast('刷新失败：${e.message}');
+      return;
+    } on Object catch (e) {
+      if (!mounted) return;
+      _toast('刷新失败：$e');
+      return;
+    }
     await _loadKinds(id);
   }
 
@@ -339,7 +352,8 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  void _toast(String message) => showAppToast(context, message, mounted: mounted);
+  void _toast(String message) =>
+      showAppToast(context, message, mounted: mounted);
 
   static int _idOf(Map<String, dynamic> source) =>
       (source['id'] as num?)?.toInt() ?? 0;
@@ -367,18 +381,12 @@ class _ExplorePageState extends State<ExplorePage> {
               final groups = _groups();
               if (groups.isEmpty) {
                 return const [
-                  PopupMenuItem<String>(
-                    enabled: false,
-                    child: Text('没有分组'),
-                  ),
+                  PopupMenuItem<String>(enabled: false, child: Text('没有分组')),
                 ];
               }
               return [
                 for (final group in groups)
-                  PopupMenuItem<String>(
-                    value: group,
-                    child: Text(group),
-                  ),
+                  PopupMenuItem<String>(value: group, child: Text(group)),
               ];
             },
           ),
@@ -399,11 +407,15 @@ class _ExplorePageState extends State<ExplorePage> {
           hintText: '筛选发现源',
           hintStyle: const TextStyle(fontSize: 13),
           isDense: true,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 8,
+          ),
           prefixIcon: const Icon(Icons.search, size: 18),
-          prefixIconConstraints:
-              const BoxConstraints(minWidth: 32, minHeight: 32),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 32,
+            minHeight: 32,
+          ),
           suffixIcon: _ctrl.text.isEmpty
               ? null
               : IconButton(
@@ -489,13 +501,14 @@ class _ExplorePageState extends State<ExplorePage> {
                   // 菜单锚在标题行上（InkWell 只有 onLongPress，
                   // 拿不到按下的精确位置，用标题行的左上角近似）。
                   final box = tileCtx.findRenderObject() as RenderBox?;
-                  final origin =
-                      box?.localToGlobal(Offset.zero) ?? Offset.zero;
+                  final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
                   _showSourceMenu(source, origin + const Offset(8, 20));
                 },
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
                   child: Row(
                     children: [
                       Expanded(
@@ -539,7 +552,10 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  /// 分类胶囊（对应原版 item_fillet_text.xml）。
+  /// 分类胶囊（对应原版 item_fillet_text.xml + FlexboxLayout）。
+  ///
+  /// 书源可以用 `style` 控制排版：`layout_flexBasisPercent: 1` 占满整行，
+  /// 配合 `"url": ""` 就是原版的分组小标题（不可点击的分割条）。
   Widget _kindWrap(
     Map<String, dynamic> source,
     List<Map<String, dynamic>> kinds,
@@ -550,14 +566,20 @@ class _ExplorePageState extends State<ExplorePage> {
         child: Text('该源没有分类', style: TextStyle(fontSize: 12)),
       );
     }
-    return Wrap(
+    return ExploreKindFlex(
       spacing: 6,
       runSpacing: 6,
       children: [
         for (final kind in kinds)
-          _KindChip(
-            title: '${kind['title'] ?? ''}',
-            onTap: () => _openKind(source, kind),
+          ExploreKindFlexItem(
+            layout: ExploreKindLayout.fromJson(kind['style']),
+            child: _KindChip(
+              title: '${kind['title'] ?? ''}',
+              isGroup: kind['group'] == true,
+              onTap: kind['group'] == true
+                  ? null
+                  : () => _openKind(source, kind),
+            ),
           ),
       ],
     );
@@ -592,32 +614,48 @@ class _ExplorePageState extends State<ExplorePage> {
 
 /// 分类胶囊按钮。
 ///
-/// 原版是 16dp 圆角 + 38% 灰底（`shape_fillet_btn`），文字 14sp。
+/// 原版是 16dp 圆角 + 38% 灰底（`shape_fillet_btn`），文字 14sp、居中。
+/// 分组项（`url` 为空）在书源里同样是一个胶囊，只是**不可点击**，
+/// 通常配 `layout_flexBasisPercent: 1` 撑满整行充当分割标题。
 class _KindChip extends StatelessWidget {
-  const _KindChip({required this.title, required this.onTap});
+  const _KindChip({
+    required this.title,
+    required this.onTap,
+    this.isGroup = false,
+  });
 
   final String title;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool isGroup;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.onSurface.withValues(alpha: 0.28),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, color: scheme.onSurface),
-          ),
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Text(
+        title,
+        textAlign: isGroup ? TextAlign.center : TextAlign.start,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          // 分组标题压一档颜色：一眼能看出它是分割条而不是可点的分类。
+          color: isGroup ? scheme.onSurfaceVariant : scheme.onSurface,
+          fontWeight: isGroup ? FontWeight.w600 : FontWeight.normal,
         ),
       ),
+    );
+    return Material(
+      color: scheme.onSurface.withValues(alpha: isGroup ? 0.12 : 0.28),
+      borderRadius: BorderRadius.circular(16),
+      child: onTap == null
+          ? content
+          : InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: onTap,
+              child: content,
+            ),
     );
   }
 }

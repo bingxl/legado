@@ -1,0 +1,51 @@
+[
+  {
+    "bookSourceType": 2,
+    "bookSourceUrl": "https://rouman5.com",
+    "bookSourceName": "肉漫5",
+    "bookSourceGroup": "漫画",
+    "bookSourceComment": "rouman5.com 漫画源（图片型 bookSourceType=2）。根路径是网关入口页，实际内容在 /home、/books、/search，均以站内直出 HTML 呈现。搜索 GET /search?term={{key}}&page=，发现 GET /books（连载/完结用 continued=true/false）、/books/new（最新）、/books/new?sort=popular（热门）。【关键】搜索与发现的 page 都是 0 基：page=0 才是第一页，page=1 是第二页；故规则统一写 {{page-1}} 把内核 1 基页码转成 0 基，直接用 {{page}} 会跳过首页。列表项统一 a.site-comic，书名 h3、封面 .site-comic-cover img@src、最新话 .site-comic-chapter@text。详情页 /books/{id} 内嵌全量目录 a.site-chapter-link（实测 131 章，无分页），字段在 .site-book-info h1 / dl.site-book-data 的四个 dd / .site-book-synopsis p；章节地址 /books/{id}/{n}（n 从 0 开始）。正文页图片不在 DOM 的 src（占位为 /loading.jpg），真实清单在内联脚本 imagePaths:$R[N]=[...]（68 张完整 https URL），ruleContent.content 用 @js: 正则取出该数组并生成 <img>。清单已含 v1~v4.towm85.xyz 四个镜像域名轮换，每张图片的 URL 互不相同（不是同一图的镜像），不做去重；实测图床带不带 Referer 均 200。【显示顺序 2026-12-09 核对】SSR HTML 预置 <img id=\"image_0\">…<img id=\"image_N\">（DOM 严格升序连续）；前端 viewport chunk 用 document.getElementById(\"image_\"+ind).setAttribute(\"src\", imagePaths[ind]) 按数组下标填占位元素，前端不做任何排序。故网站的可视顺序 = imagePaths 数组下标顺序，与地址里编码的页码无关，规则照搬数组顺序即正确。【真正导致「图片错位」的原因是单张图分带倒序 2026-12-09】正文图片按 sr 标记下发：同一章里 sr:0 与 sr:1 混排，sr:1 的那张被切成 h 条横向带后【倒序】下发（h 由 md5(base64 文件名解码串) 末两位十六进制 % 10 + 5 得出，取值 5..14），网页端用 canvas 逐带重绘还原（drawImage 从底部取带画到顶部，余数归最底那条）。纯 HTTP 抓下来的字节就是倒序带，直接显示表现为整页错位/图层重复，极易误判成「图片顺序错乱」或「书源排序规则写错」。地址里的 sr 段参与签名，把 sr:1 改成 sr:0 或删掉该段都返回 401，无法取到「干净版」原图。【图片解密改为声明式 2026-12-09】ruleContent.imageDecode 为 @js:，对本张图 src 命中 /sr:1/ 时返回 {\"op\":\"bandUnshuffle\"}，其余返回空串表示不处理。内核 ImageDecodeContracts 解析该声明：带数缺省时由 ImageScramble 按地址推算（md5(base64 文件名解码串) 末两位十六进制 % 10 + 5），Reader.GetContent 以 imagePlans 下发；App 用 dart:ui 按 plan 重排并落盘 <缓存文件>.unscrambled.png。App 不再按 URL 猜站点，同类站点写同一句声明即可复用；字节级解密（AES/XOR 等）走 imageDecode 返回字节数组的原版语义，由内核在下载落盘前执行。",
+    "enabled": true,
+    "enabledExplore": true,
+    "bookUrlPattern": "^https?://rouman5\\.com/books/[^/?#]+$",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\"}",
+    "searchUrl": "/search?term={{java.encodeURI(key)}}&page={{page-1}}",
+    "exploreUrl": "全部::/books?page={{page-1}}\n连载::/books?continued=true&page={{page-1}}\n完结::/books?continued=false&page={{page-1}}\n最新::/books/new?page={{page-1}}\n热门::/books/new?sort=popular&page={{page-1}}",
+    "ruleSearch": {
+      "bookList": "a.site-comic",
+      "name": "h3@text",
+      "lastChapter": ".site-comic-chapter@text",
+      "coverUrl": ".site-comic-cover img@src",
+      "bookUrl": "@href"
+    },
+    "ruleExplore": {
+      "bookList": "a.site-comic",
+      "name": "h3@text",
+      "lastChapter": ".site-comic-chapter@text",
+      "coverUrl": ".site-comic-cover img@src",
+      "bookUrl": "@href"
+    },
+    "ruleBookInfo": {
+      "name": ".site-book-info h1@text",
+      "author": ".site-book-data dd.0@text",
+      "kind": ".site-book-data dd.2@text",
+      "intro": ".site-book-synopsis p@text",
+      "lastChapter": ".site-chapter-heading p@text",
+      "coverUrl": ".site-detail-cover@src",
+      "canReName": "false"
+    },
+    "ruleToc": {
+      "chapterList": "a.site-chapter-link",
+      "chapterName": "span@text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "@js:\n(function () {\nvar s = String(result);\n// 真实图片清单在 SSR 内联脚本：imagePaths:$R[N]=[\"https://...\", ...]\nvar m = s.match(/imagePaths:\\$R\\[\\d+\\]=(\\[[\\s\\S]*?\\])/);\nif (!m) return '';\nvar paths;\ntry { paths = JSON.parse(m[1]); } catch (e) { return ''; }\n// 站点前端按 imagePaths 数组下标顺序渲染（不排序），这里照搬数组顺序即可。\n// 图片本身是「横向带倒序」下发（地址路径含 /sr:1/），像素还原由 App 侧做，\n// 书源规则没有图像解码能力，只负责给出正确顺序的地址。\nvar out = '';\nfor (var i = 0; i < paths.length; i++) {\n    var u = String(paths[i]);\n    if (u.indexOf('://') < 0) continue;\n    out += '<img src=\"' + u + '\">';\n}\nreturn out;\n})()",
+      "imageStyle": "FULL",
+      "imageDecode": "@js:\n(function () {\n    // 同一章里 sr:0 是明文图、sr:1 是分带倒序图，只能逐图判断。\n    // 像素重排内核做不了（无 dart:ui），这里只声明算法，带数由内核按地址推算。\n    var u = String(src || '');\n    if (u.indexOf('/sr:1/') < 0) return '';\n    return '{\"op\":\"bandUnshuffle\"}';\n})()"
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000
+  }
+]

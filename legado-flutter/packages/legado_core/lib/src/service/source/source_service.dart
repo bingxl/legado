@@ -7,6 +7,7 @@ import '../../store/dao/book_source_dao.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
 import 'source_group.dart';
+import 'explore_kind_cache.dart';
 import 'source_io.dart';
 
 /// 书源管理结果项（`Source.Validate` 用）。
@@ -94,6 +95,9 @@ class SourceService {
 
   BookSourceDao get _dao => _daos.bookSource;
 
+  /// 发现分类的落盘缓存。书源编辑/删除时要跟着失效，否则「刷新」读到旧结果。
+  late final ExploreKindCache _exploreCache = ExploreKindCache(_daos.cache);
+
   void close() => _net.close();
 
   // ---- CRUD -----------------------------------------------------------
@@ -177,12 +181,25 @@ class SourceService {
     if (id > 0 && old == null) {
       throw LegadoException(ErrorCode.notFound, '书源不存在: $id');
     }
+    // 发现分类缓存按 `md5(源地址 + exploreUrl)` 落盘。规则或源地址一改，旧条目
+    // 就永远读不到了，这里顺手删掉：一条源改规则往往要改好几次，不清会攒垃圾。
+    // 与原版 `BookSourceEditViewModel` 里 `oldSource.clearExploreKindsCache()` 对齐。
+    if (old != null &&
+        (old.exploreUrl != source.exploreUrl ||
+            old.bookSourceUrl != source.bookSourceUrl)) {
+      _exploreCache.clearAll(old.bookSourceUrl, [old.exploreUrl, source.exploreUrl]);
+      if (old.bookSourceUrl != source.bookSourceUrl) {
+        _exploreCache.clearAll(source.bookSourceUrl, [source.exploreUrl]);
+      }
+    }
     if (old == null) {
       // id=0 且 URL 没出现过：新增。DAO 的 update 是纯 UPDATE，不会插入。
       _dao.insert(source);
     } else if (old.bookSourceUrl != source.bookSourceUrl) {
       // 换 URL 等同 key 变化，INSERT OR REPLACE 会级联删掉 searchBooks。
       _dao.delete(old);
+      // 变量/登录头按「源地址」做键，换地址后旧键永远读不到，一并清掉。
+      _daos.cache.deleteSourceVariables(old.bookSourceUrl);
       _dao.insert(source);
     } else {
       _dao.update(source);
@@ -190,7 +207,19 @@ class SourceService {
     return _brief(source);
   }
 
-  void delete(int id) => _dao.delete(_require(id));
+  void delete(int id) => _purge(_require(id));
+
+  /// 删除后收拾该源留下的持久化数据。
+  ///
+  /// 原版 `SourceHelp.deleteBookSource` 除了删行还调
+  /// `cacheDao.deleteSourceVariables(key)`（`v_` / `userInfo_` / `loginHeader_` /
+  /// `sourceVariable_`）；这里补上同样一步，并把发现分类缓存一起清掉，
+  /// 否则「删掉再导入同名源」会读到上一次的登录变量和分类结果。
+  void _purge(BookSource source) {
+    _dao.delete(source);
+    _daos.cache.deleteSourceVariables(source.bookSourceUrl);
+    _exploreCache.clearAll(source.bookSourceUrl, [source.exploreUrl]);
+  }
 
   void setEnabled(int id, bool enabled) => _dao.enable(_require(id).bookSourceUrl, enabled);
 
@@ -369,7 +398,7 @@ class SourceService {
     runInTransaction(_daos.db, () {
       for (final id in ids) {
         final source = _sourceById(id);
-        if (source != null) _dao.delete(source);
+        if (source != null) _purge(source);
       }
     });
   }

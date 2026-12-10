@@ -81,6 +81,8 @@ abstract class RuleContext {
       'baseUrl': baseUrl,
       'source': source,
       'java': javaHost,
+      // Rhino 风格 `Packages.java.util.Arrays`；漫画源解密脚本会用到。
+      'Packages': createPackagesHost(),
       ...extraBindings,
       ...variables,
     };

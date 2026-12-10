@@ -1,0 +1,57 @@
+[
+  {
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.shubaoyu.com",
+    "bookSourceName": "书宝鱼",
+    "bookSourceGroup": "小说",
+    "bookSourceComment": "书宝鱼 shubaoyu.com 小说源（bookSourceType=0）。域名用 www：m.shubaoyu.com 会 302 到 www，直接以 www 为主域。【重要】站点启用 Cloudflare Managed Challenge（响应头 cf-mitigated: challenge），纯 HTTP 直连会拿到 403 Just a moment 质询页；需要在 Android 端完成一次浏览器验证，由 App 的 HostVerification 机制写入 cf_clearance + 匹配 UA 后再重抓（重抓须关提示），书源 header 里的 UA 必须与验证浏览器一致，否则 cookie 与 UA 不匹配仍会被拦。搜索 GET /search?searchkey= 中文走 java.encodeURI，page 参数有效；搜索/发现结果项统一为 article.book-row，字段都在 .book-copy 内。发现 8 分类 /sort/{id}/{page}：1玄幻魔法 2武侠修真 3都市言情 4历史军事 5科幻灵异 6游戏竞技 7女生耽美 8其他类型。详情页 /book/{id} 的 .catalogue-grid 已含全量目录（实测 242 章），无需额外目录接口；chapterUrl 用绝对地址 /read/{bookId}/{chapterId}.html。正文页 /read/{bookId}/{chapterId}.html 取 .reader-content@html（直接是 <p> 段落），章节名 .reader-heading h1；下一章用 a[rel=next]，此处交给目录章序，不设 nextContentUrl。验证 2026-12-02：搜索『修罗』命中多部、详情字段齐全、目录 242 章、正文 .reader-content 命中。",
+    "enabled": true,
+    "enabledExplore": true,
+    "bookUrlPattern": "^https?://(www\\.)?shubaoyu\\.com/book/[A-Za-z0-9]+/?$",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\"}",
+    "searchUrl": "/search?searchkey={{java.encodeURI(key)}}&page={{page}}",
+    "exploreUrl": "玄幻魔法::/sort/1/{{page}}\n武侠修真::/sort/2/{{page}}\n都市言情::/sort/3/{{page}}\n历史军事::/sort/4/{{page}}\n科幻灵异::/sort/5/{{page}}\n游戏竞技::/sort/6/{{page}}\n女生耽美::/sort/7/{{page}}\n其他类型::/sort/8/{{page}}",
+    "ruleSearch": {
+      "bookList": "article.book-row",
+      "name": ".book-titleline h3 a@text",
+      "author": ".book-copy p.book-meta:contains(作者)@text##作者：##",
+      "intro": ".book-summary@text",
+      "kind": ".book-links span@text",
+      "lastChapter": ".book-links a@text##最新章节：##",
+      "coverUrl": ".book-cover img@src",
+      "bookUrl": ".book-titleline h3 a@href"
+    },
+    "ruleExplore": {
+      "bookList": "article.book-row",
+      "name": ".book-titleline h3 a@text",
+      "author": ".book-copy p.book-meta:contains(作者)@text##作者：##",
+      "intro": ".book-summary@text",
+      "kind": ".book-links span@text",
+      "lastChapter": ".book-links a@text##最新章节：##",
+      "coverUrl": ".book-cover img@src",
+      "bookUrl": ".book-titleline h3 a@href"
+    },
+    "ruleBookInfo": {
+      "name": ".profile-copy h1@text",
+      "author": ".book-facts div:contains(作者) dd a@text",
+      "kind": ".section-kicker@text",
+      "intro": ".profile-intro@text",
+      "lastChapter": ".latest-grid a@text",
+      "coverUrl": ".profile-cover@src",
+      "tocUrl": ""
+    },
+    "ruleToc": {
+      "chapterList": ".catalogue-grid a",
+      "chapterName": "text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": ".reader-content@html",
+      "title": ".reader-heading h1@text"
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000,
+    "lastUpdateTime": 1796214090000
+  }
+]

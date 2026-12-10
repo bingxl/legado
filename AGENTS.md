@@ -74,8 +74,24 @@ flutter build windows --release      # Windows 桌面
 - sqlite3 分平台取源（见根 `pubspec.yaml` 的 `hooks`）：Android 用 `third_party/sqlite`
   的 amalgamation 本地编译（系统 `libsqlite3.so` 不对应用开放）；其它平台用系统库
   （Windows 用 `winsqlite3.dll`），不下载、不编译。换机构建坑见 `docs/flutter-全量迁移规划.md` §八。
+- **debug APK 只打包 arm64-v8a**：`app/android/app/build.gradle.kts` 的 `debug` buildType 配了
+  `ndk.abiFilters += "arm64-v8a"`，任何入口（命令行 / IDE Run）的 debug 构建都只含 arm64 的 .so，
+  不会再打进 x86_64 / armeabi-v7a 的 `libflutter.so`（合计约 66 MB）。构建命令可加
+  `--target-platform=android-arm64` 跳过另两个架构的编译以加速。release 不做此限制。
 - 测试基线：**core 全量 `dart test` 全绿、app `flutter test` 全绿、`flutter analyze` 零 error**，
   改动后跑全量再提交。
+- **内置 WebView 统一用 `flutter_inappwebview` 6.2.0-beta.3**（钉精确版本）：
+  Android 走系统 WebView，Windows 走 WebView2（`CompositionController` 纹理渲染，内嵌进组件树）。
+  它是目前唯一「内嵌 + 支持 Windows」的现成方案；`webview_flutter` 不支持 Windows。
+  - Windows 构建前置：`nuget` 必须在 PATH（插件 CMake 用 NuGet 拉 WebView2 / WIL / CppWinRT），
+    运行时需要 WebView2 Runtime（Win10 1809+ / Win11 自带）。
+  - **VS 2026 (MSVC 14.51) 构建坑**：`<experimental/coroutine>` 的弃用被升级为硬错误
+    （C2338 / STL1011），而 cppwinrt 会 include 它。已在 `app/windows/CMakeLists.txt` 全局注入
+    `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` 抑制；插件升级后需复查该定义是否还需要。
+  - **读 cookie 必须把 `webViewController` 传给 `CookieManager.getCookies`**：WebView2 的 cookie
+    按顶级站点分区存储，不绑定实例只能看到未分区 cookie，登录态会读空（6.2.0-beta.2 修复）。
+  - Windows 的 `loadUrl` 映射到 WebView2 `Navigate`，**自定义请求头可能被忽略**（需要
+    `NavigateWithWebResourceRequest`）。登录页/验证页在桌面端不要依赖 Referer 等头。
 
 ### Android App — Kotlin 原版 (Gradle)
 
@@ -143,6 +159,9 @@ flutter build windows --release      # Windows 桌面
 
 ## Conventions
 
+- **临时文件统一放 `tmp/`**：任何调试、测试、验证、探针等动作产生的中间文件/临时文件
+  （脚本、日志、截图、临时 APK、导出数据、临时数据库、一次性 dart/py 脚本等）一律写到仓库
+  根目录 `tmp/` 下（已在 `.gitignore` 忽略），禁止散落在仓库根目录或源码目录。
 - **主线用 Flutter + 纯 Dart 内核**：新功能优先落在 `legado_core` / `legado-flutter/app`，
   Kotlin 侧只作为语义基准，不再新增功能。规则引擎语义以 Kotlin 原版为准。
 - `legado_core` 禁止 import flutter（CI/测试强制）；内核与 UI 之间的调用走统一 RPC 入口。

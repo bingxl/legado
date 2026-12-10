@@ -18,7 +18,7 @@ class VerificationHost {
       if (!WebViewBridge.supported) {
         throw const LegadoException(
           ErrorCode.unsupported,
-          '当前平台不支持内置浏览器验证，请在手机上打开本站完成一次验证',
+          '当前平台不支持内置浏览器验证，请在已支持的平台（Android / Windows）完成一次验证',
         );
       }
       final navigator = navigatorKey.currentState;

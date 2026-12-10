@@ -19,9 +19,15 @@ dependencies:
   cupertino_icons: ^1.0.8
   file_picker: ^13.4.0
   flutter_tts: ^4.2.5
-  # 内置浏览器：书源的人机验证（Cloudflare 五秒盾 / 图片验证码）只能在真
-  # WebView 里过——cf_clearance 是 HttpOnly，纯 HTTP 客户端拿不到。
-  webview_flutter: ^4.13.0
+  # 内置浏览器：书源的人机验证（Cloudflare 五秒盾 / 图片验证码）与网页登录
+  # 只能在真 WebView 里过——cf_clearance 是 HttpOnly，纯 HTTP 客户端拿不到。
+  #
+  # 选 inappwebview 而不是 webview_flutter 的原因：后者不支持 Windows。
+  # 6.2.0-beta.3 的 Windows 实现基于 WebView2（CompositionController 纹理渲染，
+  # 可内嵌进 Flutter 组件树），且 beta.2 起修复了 Windows 分区 cookie
+  # getCookies 返回空列表的问题（需把 webViewController 传给 CookieManager）。
+  # 钉精确版本：prerelease 的 caret 约束不可靠，升级必须手工确认。
+  flutter_inappwebview: 6.2.0-beta.3
 
 dev_dependencies:
   flutter_test:

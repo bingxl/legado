@@ -203,12 +203,57 @@ void main() {
       net.close();
     });
 
+    test('深层路径上验证得到的 cf_clearance 对整站生效', () async {
+      // Cloudflare 下发的 cf_clearance 带 Path=/。验证页停在哪一页，
+      // 回填的 cookie 都必须整站可用，否则抓完深层页再搜索又被拦。
+      server = await TestServer.start((req, raw) async {
+        if ((req.header('cookie') ?? '').contains('cf_clearance=good')) {
+          await sendHtml(raw, 'unlocked:${req.uri.path}');
+          return;
+        }
+        raw.response.statusCode = 403;
+        raw.response.headers.set('cf-mitigated', 'challenge');
+        await raw.response.close();
+      });
+      var challenges = 0;
+      final net = NetClient(
+        limiter: testLimiter(),
+        maxRetries: 0,
+        onChallenge: (req) async {
+          challenges++;
+          return const ChallengeSolution(cookie: 'cf_clearance=good');
+        },
+      );
+      final deep = await net.get(server.uri('/read/123/456.html'));
+      expect(deep.text(), 'unlocked:/read/123/456.html');
+      expect(challenges, 1);
+      final search = await net.get(server.uri('/search'));
+      expect(search.text(), 'unlocked:/search');
+      expect(
+        challenges,
+        1,
+        reason: 'cf_clearance 是整站凭证，不能因为验证页停在深层路径就失效',
+      );
+      net.close();
+    });
+
     test('ChallengeState 记录 UA 覆盖并可清除', () {
       final state = ChallengeState();
       state.setUserAgent('a.com', 'UA1');
       expect(state.userAgentFor('A.COM'), 'UA1');
       state.setUserAgent('a.com', null);
       expect(state.userAgentFor('a.com'), isNull);
+    });
+
+    test('UA 覆盖对子域生效（zone 级凭证，接口子域也要带同一个 UA）', () {
+      final state = ChallengeState();
+      state.setUserAgent('example.com', 'UA-ZONE');
+      expect(state.userAgentFor('api.example.com'), 'UA-ZONE');
+      expect(state.userAgentFor('m.api.example.com'), 'UA-ZONE');
+      // 反方向不回退：给子域设的 UA 不该影响主域。
+      final sub = ChallengeState();
+      sub.setUserAgent('api.example.com', 'UA-API');
+      expect(sub.userAgentFor('example.com'), isNull);
     });
 
     test('同一 host 的验证串行执行', () async {
@@ -253,18 +298,20 @@ void main() {
       });
     }
 
-    test('交给浏览器的请求头剔掉连接层自己管的', () {
+    test('交给浏览器的请求头剔掉连接层自己管的与 UA', () {
       final out = browserSafeHeaders({
         'Cookie': 'sid=1',
         'Host': 'a.com',
         'Content-Length': '3',
         'Connection': 'keep-alive',
         'Accept-Encoding': 'br',
+        // UA 必须剔除：浏览器改 UA 串会与它自己的 Client Hints 矛盾，
+        // Cloudflare 交叉校验后判定伪装，挑战页无限循环。
         'User-Agent': 'UA',
         'Referer': 'https://a.com/',
         'X-Empty': '   ',
       });
-      expect(out, {'User-Agent': 'UA', 'Referer': 'https://a.com/'});
+      expect(out, {'Referer': 'https://a.com/'});
     });
 
     test('宿主晚于客户端注册也生效', () async {

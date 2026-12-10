@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/bridge/api.dart';
 import '../../core/bridge/legado_client.dart';
+import '../../core/input/arrow_keys.dart';
 import '../../core/widgets/copy_links.dart';
 import 'progress.dart';
 import 'pdf_channel.dart';
@@ -269,9 +270,19 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           ),
         ],
       ),
-      body: _body(),
+      body: Focus(autofocus: true, onKeyEvent: _onKey, child: _body()),
       bottomNavigationBar: _pageCount > 1 ? _bottomBar() : null,
     );
+  }
+
+  /// 方向键翻页。渲染期间（`_loading`）直接忽略：
+  /// 平台渲染是异步的，按住方向键连发会把一长串页渲染请求排队。
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final step = arrowPageStep(event.logicalKey);
+    if (step == 0) return KeyEventResult.ignored;
+    if (!_loading) _go(_pageIndex + step);
+    return KeyEventResult.handled;
   }
 
   Widget _body() {

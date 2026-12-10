@@ -22,8 +22,11 @@ class ExploreApi {
 
   /// 解析书源的发现分类。
   ///
-  /// 返回 `ExploreKindView[]{title,url,paged}`。这一步可能要跑书源 JS、
-  /// 发网络请求，耗时不短，原版也是展开时才异步加载。
+  /// 返回 `ExploreKindView[]{title,url,paged,group,style}`。这一步可能要跑
+  /// 书源 JS，耗时不短，原版也是展开时才异步加载。
+  ///
+  /// `group=true`（`url` 为空）是分组标题：发现页只展示、不可点击；
+  /// `style` 是 Flexbox 布局参数（`layout_flexBasisPercent` 等）。
   static Future<List<Map<String, dynamic>>> kinds(int sourceId) {
     return _c.callList('Source.ExploreKinds', [sourceId]);
   }
@@ -37,6 +40,15 @@ class ExploreApi {
     int page,
   ) {
     return _c.callList('Source.Explore', [sourceId, url, page]);
+  }
+
+  /// 清掉该源的发现分类缓存（内存 + 落盘），随后再调 [kinds] 才是重新解析。
+  ///
+  /// 对应原版发现页长按菜单的「刷新」：`source.clearExploreKindsCache()`。
+  /// JS 形态的 `exploreUrl` 结果会落盘（`md5(源地址 + 规则)` 为键），
+  /// 不清内核缓存的话，「刷新」只是重读同一份旧结果，看起来像没反应。
+  static Future<void> clearKindsCache(int sourceId) {
+    return _c.call('Source.ClearExploreCache', [sourceId]);
   }
 
   /// 把书源置顶（对应原版长按菜单的「置顶」）。

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:legado_core/legado_core.dart' show ImageTransform;
 
 import '../../../core/widgets/cached_reader_image.dart';
 import '../pagination.dart';
@@ -20,6 +21,7 @@ class ReaderPageContent extends StatelessWidget {
     this.onImageTapUp,
     this.onImageDoubleTap,
     this.localImagePath,
+    this.imageTransform,
   });
 
   final PageSlice page;
@@ -34,8 +36,14 @@ class ReaderPageContent extends StatelessWidget {
   /// 双击正文插图：打开全屏看图。
   final ValueChanged<String>? onImageDoubleTap;
 
-  /// 插图命中内核图片缓存时的本地路径；未缓存传 null 走网络。
+  /// 插图本地缓存路径查询；未缓存传 null 走网络。
   final LocalImagePathResolver? localImagePath;
+
+  /// 插图的像素变换查询（书源声明的分带倒序等）。
+  ///
+  /// 正文插图与漫画章共用同一个绘制层，漏传这一项会导致「漫画页已还原、
+  /// 正文里的同一张图却还是乱序」——用户看到的就是滚动过程中图片忽正忽乱。
+  final ImageTransformResolver? imageTransform;
 
   @override
   Widget build(BuildContext context) {
@@ -89,6 +97,7 @@ class ReaderPageContent extends StatelessWidget {
           _InlineImage(
             url: block.imageUrl!,
             localPath: localImagePath?.call(block.imageUrl!),
+            transform: imageTransform?.call(block.imageUrl!),
             width: width,
             height: block.imageHeight ?? style.fontSize * 8,
             onTapUp: onImageTapUp == null
@@ -151,6 +160,7 @@ class _InlineImage extends StatelessWidget {
   const _InlineImage({
     required this.url,
     this.localPath,
+    this.transform,
     required this.width,
     required this.height,
     this.onTapUp,
@@ -159,6 +169,7 @@ class _InlineImage extends StatelessWidget {
 
   final String url;
   final String? localPath;
+  final ImageTransform? transform;
   final double width;
   final double height;
   final ValueChanged<TapUpDetails>? onTapUp;
@@ -179,6 +190,7 @@ class _InlineImage extends StatelessWidget {
         child: CachedReaderImage(
           url: url,
           localPath: localPath,
+          transform: transform,
           fit: BoxFit.contain,
           width: width,
           height: height,

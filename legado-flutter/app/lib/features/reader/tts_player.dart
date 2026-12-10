@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'tts_foreground_service.dart';
+
 /// 朗读引擎的可用状态。
 ///
 /// 它存在的唯一理由是「让静音有解释」：系统 TTS 失败时不会抛异常，
@@ -61,14 +63,31 @@ class TtsPlayer extends ChangeNotifier {
     FlutterTts? engine,
     double speed = 1.0,
     double pitch = 1.0,
+    TtsForegroundService? foregroundService,
   }) : _tts = engine ?? FlutterTts(),
+       _foreground = foregroundService ?? TtsForegroundService.instance,
        _speed = speed.clamp(0.4, 2.0),
-       _pitch = pitch.clamp(0.5, 2.0);
+       _pitch = pitch.clamp(0.5, 2.0) {
+    _foregroundSubscription = _foreground.actions.listen(
+      _handleForegroundAction,
+      onError: (Object _) {},
+    );
+  }
 
   /// 全部片段读完时回调（面板用它自动翻页续读）。
   final Future<void> Function()? onFinished;
 
   final FlutterTts _tts;
+
+  /// 保活/通知栏。默认空实现，由 main() 在 Android 上换成通道实现。
+  final TtsForegroundService _foreground;
+  StreamSubscription<String>? _foregroundSubscription;
+
+  /// 一次朗读会话是否还有效。pause 保留会话（通知栏可恢复），stop/失败才结束。
+  bool _sessionActive = false;
+
+  /// 通知栏标题（书名 · 章节名），由 ReadAloudManager 在切页时更新。
+  String _notificationTitle = '朗读';
 
   List<Map<String, dynamic>> _segments = const [];
   int _index = -1;
@@ -109,6 +128,20 @@ class TtsPlayer extends ChangeNotifier {
 
   /// 引擎真的开始出声了（UI 用它决定显示「朗读中」还是「准备中」）。
   bool get speaking => _playing && _speaking;
+
+  /// 会话是否仍存在（暂停时为真，停止/失败后为假）。
+  bool get hasSession => _sessionActive;
+
+  /// 通知栏/迷你条标题（书名 · 章节名）。
+  String get notificationTitle => _notificationTitle;
+
+  /// 更新通知栏标题；播放中会立即刷新通知。
+  set notificationTitle(String value) {
+    if (_notificationTitle == value) return;
+    _notificationTitle = value;
+    _syncForeground();
+  }
+
   double get speed => _speed;
   double get pitch => _pitch;
   TtsEngineStatus get status => _status;
@@ -221,6 +254,7 @@ class TtsPlayer extends ChangeNotifier {
       return;
     }
     _playing = true;
+    _sessionActive = true;
     _error = null;
     _notify();
     await _speakCurrent();
@@ -247,6 +281,7 @@ class TtsPlayer extends ChangeNotifier {
 
   Future<void> stop() async {
     _playing = false;
+    _sessionActive = false;
     _speaking = false;
     _active = false;
     _generation++;
@@ -264,6 +299,7 @@ class TtsPlayer extends ChangeNotifier {
     if (_segments.isEmpty) return;
     _index = index.clamp(0, _segments.length - 1);
     _playing = true;
+    _sessionActive = true;
     _error = null;
     _notify();
     await init();
@@ -272,7 +308,18 @@ class TtsPlayer extends ChangeNotifier {
 
   Future<void> next() async {
     if (_index + 1 >= _segments.length) {
-      await stop();
+      // 已是本页最后一句：按「读完本页」处理，交给自动翻页续读。
+      // 直接 stop() 会让后台朗读在点「下一句」时莫名断掉（通知栏/迷你条上
+      // 这个按钮最容易被当成翻页用）。
+      _generation++;
+      _watchdog?.cancel();
+      _active = false;
+      _speaking = false;
+      _playing = false;
+      _notify();
+      unawaited(_tts.stop().catchError((Object _) => null));
+      final callback = onFinished;
+      if (callback != null) unawaited(callback());
       return;
     }
     await seek(_index + 1);
@@ -460,6 +507,7 @@ class TtsPlayer extends ChangeNotifier {
     _active = false;
     _speaking = false;
     _playing = false;
+    _sessionActive = false;
     _error = message;
     unawaited(_tts.stop().catchError((Object _) => null));
     _notify();
@@ -478,9 +526,42 @@ class TtsPlayer extends ChangeNotifier {
     if (callback != null) unawaited(callback());
   }
 
+  /// 通知栏按钮的事件在服务进程里产生，绕回播放器统一走这套控制入口。
+  void _handleForegroundAction(String action) {
+    if (_disposed) return;
+    if (action == 'pause') {
+      if (_playing) unawaited(pause());
+    } else if (action == 'resume' || action == 'play') {
+      if (!_playing && _sessionActive) unawaited(play());
+    } else if (action == 'next') {
+      unawaited(next());
+    } else if (action == 'prev') {
+      unawaited(prev());
+    } else if (action == 'stop') {
+      unawaited(stop());
+    }
+  }
+
+  /// 把会话状态同步给前台服务。
+  ///
+  /// 这里刻意不做节流：一次朗读最多每句几次通知更新，成本远低于引入一个
+  /// 计时器状态机；`MethodChannelTtsForegroundService` 自己会合并 start/update。
+  void _syncForeground() {
+    if (_disposed) return;
+    unawaited(
+      _foreground.sync(
+        active: _sessionActive,
+        title: _notificationTitle,
+        text: currentText,
+        playing: _playing,
+      ),
+    );
+  }
+
   void _notify() {
     if (_disposed) return;
     notifyListeners();
+    _syncForeground();
   }
 
   @override
@@ -488,6 +569,16 @@ class TtsPlayer extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _watchdog?.cancel();
+    _foregroundSubscription?.cancel();
+    _sessionActive = false;
+    unawaited(
+      _foreground.sync(
+        active: false,
+        title: _notificationTitle,
+        text: currentText,
+        playing: false,
+      ),
+    );
     unawaited(_tts.stop().catchError((Object _) => null));
     super.dispose();
   }

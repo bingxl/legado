@@ -1,0 +1,71 @@
+[
+  {
+    "bookSourceUrl": "https://18comic.vip",
+    "bookSourceName": "18comic",
+    "bookSourceGroup": "漫画",
+    "bookSourceType": 2,
+    "bookSourceComment": "18comic.vip 漫画源（图片型）。站点有 Cloudflare 人机验证：首次使用请走一次网页登录（App 会自动弹验证页），拿到 cf_clearance 后再抓取；验证是概率性的，偶发「获取正文失败」重试即可。\n发现页分类取自站点 /theme 页的标签（每项一次 search/photos 查询），另加「最新上架」。\n图片为「横向分带倒序」下发，由 ruleContent.imageDecode 按相册号 + 页文件名算出带数（2~20），像素还原由 App 的 bandUnshuffle 完成，书源本身不做像素操作。\n相册页通常只有一话（少数连载才有章节列表），目录里的「正文」即阅读入口。",
+    "enabled": true,
+    "enabledExplore": true,
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000,
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\", \"Referer\": \"https://18comic.vip/\", \"Accept-Language\": \"zh-CN,zh;q=0.9,en;q=0.8\"}",
+    "concurrentRate": "1/1500",
+    "loginUrl": "https://18comic.vip/",
+    "searchUrl": "/search/photos?search_query={{key}}&page={{page}}",
+    "exploreUrl": "[{\"title\": \"最新上架\", \"url\": \"/albums/another?page={{page}}\"}, {\"title\": \"後宮\", \"url\": \"/search/photos?search_query=%E5%BE%8C%E5%AE%AE&page={{page}}\"}, {\"title\": \"阿姨我鸡鸡养\", \"url\": \"/search/photos?search_query=%E9%98%BF%E5%A7%A8%E6%88%91%E9%B8%A1%E9%B8%A1%E5%85%BB&page={{page}}\"}, {\"title\": \"狗血劇\", \"url\": \"/search/photos?search_query=%E7%8B%97%E8%A1%80%E5%8A%87&page={{page}}\"}, {\"title\": \"斗M\", \"url\": \"/search/photos?search_query=%E6%96%97M&page={{page}}\"}, {\"title\": \"我不配拥有妈\", \"url\": \"/search/photos?search_query=%E6%88%91%E4%B8%8D%E9%85%8D%E6%8B%A5%E6%9C%89%E5%A6%88&page={{page}}\"}, {\"title\": \"嫌疑犯H\", \"url\": \"/search/photos?search_query=%E5%AB%8C%E7%96%91%E7%8A%AFH&page={{page}}\"}, {\"title\": \"解封之觸\", \"url\": \"/search/photos?search_query=%E8%A7%A3%E5%B0%81%E4%B9%8B%E8%A7%B8&page={{page}}\"}, {\"title\": \"纯爱神作\", \"url\": \"/search/photos?search_query=%E7%BA%AF%E7%88%B1%E7%A5%9E%E4%BD%9C&page={{page}}\"}, {\"title\": \"人面兽心\", \"url\": \"/search/photos?search_query=%E4%BA%BA%E9%9D%A2%E5%85%BD%E5%BF%83&page={{page}}\"}, {\"title\": \"珠希副社\", \"url\": \"/search/photos?search_query=%E7%8F%A0%E5%B8%8C%E5%89%AF%E7%A4%BE&page={{page}}\"}, {\"title\": \"3D\", \"url\": \"/search/photos?search_query=3D&page={{page}}\"}, {\"title\": \"無修正\", \"url\": \"/search/photos?search_query=%E7%84%A1%E4%BF%AE%E6%AD%A3&page={{page}}\"}, {\"title\": \"劇情向\", \"url\": \"/search/photos?search_query=%E5%8A%87%E6%83%85%E5%90%91&page={{page}}\"}, {\"title\": \"青年漫\", \"url\": \"/search/photos?search_query=%E9%9D%92%E5%B9%B4%E6%BC%AB&page={{page}}\"}, {\"title\": \"校服\", \"url\": \"/search/photos?search_query=%E6%A0%A1%E6%9C%8D&page={{page}}\"}, {\"title\": \"主題A漫·純愛\", \"url\": \"/search/photos?search_query=%E7%B4%94%E6%84%9B&page={{page}}\"}, {\"title\": \"人妻\", \"url\": \"/search/photos?search_query=%E4%BA%BA%E5%A6%BB&page={{page}}\"}, {\"title\": \"主題A漫·教師\", \"url\": \"/search/photos?search_query=%E6%95%99%E5%B8%AB&page={{page}}\"}, {\"title\": \"百合\", \"url\": \"/search/photos?search_query=%E7%99%BE%E5%90%88&page={{page}}\"}, {\"title\": \"Yaoi\", \"url\": \"/search/photos?search_query=Yaoi&page={{page}}\"}, {\"title\": \"性轉\", \"url\": \"/search/photos?search_query=%E6%80%A7%E8%BD%89&page={{page}}\"}, {\"title\": \"NTR\", \"url\": \"/search/photos?search_query=NTR&page={{page}}\"}, {\"title\": \"女裝\", \"url\": \"/search/photos?search_query=%E5%A5%B3%E8%A3%9D&page={{page}}\"}, {\"title\": \"癡女\", \"url\": \"/search/photos?search_query=%E7%99%A1%E5%A5%B3&page={{page}}\"}, {\"title\": \"全彩\", \"url\": \"/search/photos?search_query=%E5%85%A8%E5%BD%A9&page={{page}}\"}, {\"title\": \"女性向\", \"url\": \"/search/photos?search_query=%E5%A5%B3%E6%80%A7%E5%90%91&page={{page}}\"}, {\"title\": \"完結\", \"url\": \"/search/photos?search_query=%E5%AE%8C%E7%B5%90&page={{page}}\"}, {\"title\": \"禁漫漢化組\", \"url\": \"/search/photos?search_query=%E7%A6%81%E6%BC%AB%E6%BC%A2%E5%8C%96%E7%B5%84&page={{page}}\"}, {\"title\": \"御姐\", \"url\": \"/search/photos?search_query=%E5%BE%A1%E5%A7%90&page={{page}}\"}, {\"title\": \"熟女\", \"url\": \"/search/photos?search_query=%E7%86%9F%E5%A5%B3&page={{page}}\"}, {\"title\": \"巨乳\", \"url\": \"/search/photos?search_query=%E5%B7%A8%E4%B9%B3&page={{page}}\"}, {\"title\": \"貧乳\", \"url\": \"/search/photos?search_query=%E8%B2%A7%E4%B9%B3&page={{page}}\"}, {\"title\": \"女性支配\", \"url\": \"/search/photos?search_query=%E5%A5%B3%E6%80%A7%E6%94%AF%E9%85%8D&page={{page}}\"}, {\"title\": \"女僕\", \"url\": \"/search/photos?search_query=%E5%A5%B3%E5%83%95&page={{page}}\"}, {\"title\": \"護士\", \"url\": \"/search/photos?search_query=%E8%AD%B7%E5%A3%AB&page={{page}}\"}, {\"title\": \"泳裝\", \"url\": \"/search/photos?search_query=%E6%B3%B3%E8%A3%9D&page={{page}}\"}, {\"title\": \"眼鏡\", \"url\": \"/search/photos?search_query=%E7%9C%BC%E9%8F%A1&page={{page}}\"}, {\"title\": \"連褲襪\", \"url\": \"/search/photos?search_query=%E9%80%A3%E8%A4%B2%E8%A5%AA&page={{page}}\"}, {\"title\": \"其他制服\", \"url\": \"/search/photos?search_query=%E5%85%B6%E4%BB%96%E5%88%B6%E6%9C%8D&page={{page}}\"}, {\"title\": \"兔女郎\", \"url\": \"/search/photos?search_query=%E5%85%94%E5%A5%B3%E9%83%8E&page={{page}}\"}, {\"title\": \"群交\", \"url\": \"/search/photos?search_query=%E7%BE%A4%E4%BA%A4&page={{page}}\"}, {\"title\": \"足交\", \"url\": \"/search/photos?search_query=%E8%B6%B3%E4%BA%A4&page={{page}}\"}, {\"title\": \"束縛\", \"url\": \"/search/photos?search_query=%E6%9D%9F%E7%B8%9B&page={{page}}\"}, {\"title\": \"肛交\", \"url\": \"/search/photos?search_query=%E8%82%9B%E4%BA%A4&page={{page}}\"}, {\"title\": \"阿黑顏\", \"url\": \"/search/photos?search_query=%E9%98%BF%E9%BB%91%E9%A1%8F&page={{page}}\"}, {\"title\": \"藥物\", \"url\": \"/search/photos?search_query=%E8%97%A5%E7%89%A9&page={{page}}\"}, {\"title\": \"扶他\", \"url\": \"/search/photos?search_query=%E6%89%B6%E4%BB%96&page={{page}}\"}, {\"title\": \"調教\", \"url\": \"/search/photos?search_query=%E8%AA%BF%E6%95%99&page={{page}}\"}, {\"title\": \"野外露出\", \"url\": \"/search/photos?search_query=%E9%87%8E%E5%A4%96%E9%9C%B2%E5%87%BA&page={{page}}\"}, {\"title\": \"催眠\", \"url\": \"/search/photos?search_query=%E5%82%AC%E7%9C%A0&page={{page}}\"}, {\"title\": \"自慰\", \"url\": \"/search/photos?search_query=%E8%87%AA%E6%85%B0&page={{page}}\"}, {\"title\": \"觸手\", \"url\": \"/search/photos?search_query=%E8%A7%B8%E6%89%8B&page={{page}}\"}, {\"title\": \"獸交\", \"url\": \"/search/photos?search_query=%E7%8D%B8%E4%BA%A4&page={{page}}\"}, {\"title\": \"亞人\", \"url\": \"/search/photos?search_query=%E4%BA%9E%E4%BA%BA&page={{page}}\"}, {\"title\": \"怪物女孩\", \"url\": \"/search/photos?search_query=%E6%80%AA%E7%89%A9%E5%A5%B3%E5%AD%A9&page={{page}}\"}, {\"title\": \"皮物\", \"url\": \"/search/photos?search_query=%E7%9A%AE%E7%89%A9&page={{page}}\"}, {\"title\": \"ryona\", \"url\": \"/search/photos?search_query=ryona&page={{page}}\"}, {\"title\": \"騎大車\", \"url\": \"/search/photos?search_query=%E9%A8%8E%E5%A4%A7%E8%BB%8A&page={{page}}\"}, {\"title\": \"CG\", \"url\": \"/search/photos?search_query=CG&page={{page}}\"}, {\"title\": \"重口\", \"url\": \"/search/photos?search_query=%E9%87%8D%E5%8F%A3&page={{page}}\"}, {\"title\": \"獵奇\", \"url\": \"/search/photos?search_query=%E7%8D%B5%E5%A5%87&page={{page}}\"}, {\"title\": \"非H\", \"url\": \"/search/photos?search_query=%E9%9D%9EH&page={{page}}\"}, {\"title\": \"血腥暴力\", \"url\": \"/search/photos?search_query=%E8%A1%80%E8%85%A5%E6%9A%B4%E5%8A%9B&page={{page}}\"}, {\"title\": \"站長推薦\", \"url\": \"/search/photos?search_query=%E7%AB%99%E9%95%B7%E6%8E%A8%E8%96%A6&page={{page}}\"}]",
+    "ruleSearch": {
+      "bookList": "div.list-col",
+      "name": "span.video-title@text",
+      "author": "div.title-truncate:not(.tags) a.0@text",
+      "kind": "div.title-truncate.tags a.tag@text##[\\r\\n]+##,",
+      "coverUrl": "div.thumb-overlay img@data-original||div.thumb-overlay img@data-src||div.thumb-overlay-albums img@data-original||div.thumb-overlay-albums img@data-src||div.list-col img@data-original||div.list-col img@data-src||img:not([src*=blank])@src",
+      "bookUrl": "div.thumb-overlay a.0@href||div.thumb-overlay-albums a.0@href",
+      "intro": "",
+      "lastChapter": "",
+      "wordCount": ""
+    },
+    "ruleExplore": {
+      "bookList": "div.list-col",
+      "name": "span.video-title@text",
+      "author": "div.title-truncate:not(.tags) a.0@text",
+      "kind": "div.title-truncate.tags a.tag@text##[\\r\\n]+##,",
+      "coverUrl": "div.thumb-overlay img@data-original||div.thumb-overlay img@data-src||div.thumb-overlay-albums img@data-original||div.thumb-overlay-albums img@data-src||div.list-col img@data-original||div.list-col img@data-src||img:not([src*=blank])@src",
+      "bookUrl": "div.thumb-overlay a.0@href||div.thumb-overlay-albums a.0@href",
+      "intro": "",
+      "lastChapter": ""
+    },
+    "ruleBookInfo": {
+      "init": "",
+      "name": "h1#book-name@text",
+      "author": "a.phone-author-tag@text",
+      "kind": "a.phone-tags-tag@text##[\\r\\n]+##,",
+      "intro": "#intro-block div.p-t-5.p-b-5@text",
+      "coverUrl": "#album_photo_cover img:not(.owl-lazy):not(.lazy_img)@src",
+      "tocUrl": "",
+      "lastChapter": "",
+      "canReName": ""
+    },
+    "ruleToc": {
+      "chapterList": "div.episode a[href*='/photo/']||div.read-block a.btn.btn-primary.col",
+      "chapterName": "text##^開始閱讀$##正文",
+      "chapterUrl": "@href",
+      "isVolume": "",
+      "isVip": "",
+      "isPay": "",
+      "updateTime": "",
+      "nextTocUrl": ""
+    },
+    "ruleContent": {
+      "content": "@js:\n(function () {\n    var html = String(result || '');\n    // 站点正文图懒加载：src 是 blank 占位图，真地址在 data-original（部分页用 data-src）。\n    // 按 DOM 顺序输出 <img>，顺序即站点阅读顺序。\n    var out = '';\n    var tagRe = /<img\\b[^>]*>/g;\n    function attr(tag, name) {\n        var m = new RegExp(name + '\\\\s*=\\\\s*[\"\\']([^\"\\']+)[\"\\']').exec(tag);\n        return m ? m[1] : '';\n    }\n    var t;\n    while ((t = tagRe.exec(html)) !== null) {\n        var tag = t[0];\n        var u = attr(tag, 'data-original') || attr(tag, 'data-src') || attr(tag, 'src');\n        if (u.indexOf('/media/photos/') < 0) continue;\n        out += '<img src=\"' + u + '\">';\n    }\n    // 页面用 var scramble_id = N 公布「从哪个相册号开始图片被打乱」，按相册记下来给 imageDecode 用。\n    var sid = html.match(/var\\s+scramble_id\\s*=\\s*(\\d+)/);\n    var aid = String(baseUrl || '').match(/\\/photo\\/(\\d+)/);\n    if (sid && aid) java.put('jmSid_' + aid[1], sid[1]);\n    return out;\n})()",
+      "title": "",
+      "nextContentUrl": "",
+      "imageStyle": "FULL",
+      "imageDecode": "@js:\n(function () {\n    var u = String(src || '');\n    if (u.indexOf('/media/photos/') < 0) return '';\n    if (u.indexOf('.gif') > 0) return '';\n    var m = u.match(/\\/media\\/photos\\/(\\d+)\\/([^\\/?#]+)\\.(\\w+)(?:[?#]|$)/);\n    if (!m) return '';\n    var aid = m[1];\n    var name = m[2];\n    // 解密阈值：正文规则按相册写入；拿不到时用当前站点值兜底。\n    var sid = String(java.get('jmSid_' + aid) || '');\n    if (!sid) sid = '220980';\n    if (parseInt(aid, 10) < parseInt(sid, 10)) return '';\n    // 带数只由「相册号 + 页文件名」决定：md5 末位字符的字符码，再按相册号分段取模。\n    var hex = java.md5Encode(aid + name);\n    var code = hex.charAt(hex.length - 1).charCodeAt(0);\n    var n = parseInt(aid, 10);\n    if (n >= 268850 && n <= 421925) code = code % 10;\n    else if (n >= 421926) code = code % 8;\n    var table = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20];\n    var bands = table[code] || 10;\n    return '{\"op\":\"bandUnshuffle\",\"bands\":' + bands + '}';\n})()",
+      "sourceRegex": "",
+      "replaceRegex": "",
+      "webJs": ""
+    }
+  }
+]

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'js_exception.dart';
+import 'symmetric_crypto.dart';
 import 'values.dart';
 
 /// 构造书源脚本里的 `java` 对象。
@@ -47,10 +48,20 @@ JsHostObject createJavaObject({
   Object? Function(String imageUrl)? getVerificationCode,
   /// 繁简转换（`t2s` 第二参为 true，`s2t` 为 false）。未注入时原样返回。
   String Function(String text, {required bool toSimplified})? chineseConvert,
+  /// 是否注入 `Packages.java.util.Arrays` 等 Rhino 风格的包对象。
+  /// 默认 true —— 漫蛙等漫画源的解密脚本用 `Arrays.copyOfRange` 切 IV/密文。
+  bool withPackages = true,
   Map<String, Object?>? variables,
   Map<String, Object?>? props,
   Map<String, Object? Function(List<Object?>)>? extraMethods,
   String androidId = '',
+  /// `java.put(key, value)` 的持久化写入口。对齐原版
+  /// `BaseSource.put` → `CacheManager.put("v_<sourceKey>_<key>", value)`。
+  /// 注入后变量跨请求、跨会话保留；未注入时只写内存 [variables]。
+  void Function(String key, Object? value)? onPutVariable,
+  /// `java.get(key)`（单参，读变量）的持久化读取口。priority 低于内存
+  /// [variables]：登录表单里显式传的变量优先于磁盘里旧值。
+  Object? Function(String key)? onGetVariable,
 }) {
   final store = variables ?? <String, Object?>{};
 
@@ -173,7 +184,9 @@ JsHostObject createJavaObject({
         'base64Decode': (args) {
           final s = args.isEmpty ? '' : jsToString(args[0]);
           try {
-            return _decodeBase64Lenient(s);
+            // 页面内联脚本里的 base64 常写成 JS 字符串字面量（含 `\/`、`\u002b`），
+            // 规则层抠出来的是原文，必须先还原字面量才能解出正确字节。
+            return _decodeBase64Lenient(unescapeJSString(s));
           } on FormatException {
             return '';
           }
@@ -181,10 +194,42 @@ JsHostObject createJavaObject({
         'base64DecodeToByteArray': (args) {
           final s = args.isEmpty ? '' : jsToString(args[0]);
           try {
-            return _decodeBase64Lenient(s).codeUnits;
+            // 注意不能走 base64Decode 再取 codeUnits：那是 UTF-8 解码后的文本，
+            // 对二进制密文会损坏字节（>0x7F 被替换）。必须直接返回原始字节。
+            return _decodeBase64BytesLenient(unescapeJSString(s));
           } on FormatException {
             return null;
           }
+        },
+        'createSymmetricCrypto': (args) {
+          if (args.isEmpty) {
+            throw JsException('java.createSymmetricCrypto 需要 transformation 参数');
+          }
+          final transformation = jsToString(args[0]);
+          final key = argumentBytes(args.length > 1 ? args[1] : null);
+          final iv = argumentBytes(args.length > 2 ? args[2] : null);
+          final crypto = SymmetricCrypto(transformation, key, iv);
+          // 对齐 Hutool SymmetricCrypto 的实例方法；返回的宿主对象既是 callable
+          // 又是对象，可直接 `.decrypt(...)`。
+          return JsHostObject(
+            label: 'SymmetricCrypto',
+            props: {
+              'algorithm': crypto.algorithm,
+              'mode': crypto.mode,
+            },
+            methods: {
+              'decrypt': (a) => crypto.decrypt(cipherBytes(a.isEmpty ? null : a[0])),
+              'decryptStr': (a) => crypto.decryptStr(
+                    cipherBytes(a.isEmpty ? null : a[0]),
+                    a.length > 1 ? jsToString(a[1]) : 'utf-8',
+                  ),
+              'encrypt': (a) => crypto.encrypt(argumentBytes(a.isEmpty ? null : a[0])),
+              'encryptBase64': (a) =>
+                  crypto.encryptBase64(argumentBytes(a.isEmpty ? null : a[0])),
+              'encryptHex': (a) =>
+                  crypto.encryptHex(argumentBytes(a.isEmpty ? null : a[0])),
+            },
+          );
         },
         'md5Encode': (args) => md5.convert(utf8.encode(_argStr(args))).toString(),
         'md5Encode16': (args) {
@@ -253,7 +298,9 @@ JsHostObject createJavaObject({
         },
         'put': (args) {
           final key = args.isEmpty ? '' : jsToString(args[0]);
-          store[key] = args.length > 1 ? args[1] : null;
+          final value = args.length > 1 ? args[1] : null;
+          store[key] = value;
+          onPutVariable?.call(key, value);
           return '';
         },
         'get': (args) {
@@ -264,12 +311,21 @@ JsHostObject createJavaObject({
             }
             return get(_firstUrl(args));
           }
-          return store[args.isEmpty ? '' : jsToString(args[0])];
+          final key = args.isEmpty ? '' : jsToString(args[0]);
+          // 内存优先（本次登录表单 / @put 显式值），再回退持久化缓存。
+          if (store.containsKey(key)) return store[key];
+          return onGetVariable?.call(key);
         },
-        'getVariable': (args) => store[args.isEmpty ? '' : jsToString(args[0])],
+        'getVariable': (args) {
+          final key = args.isEmpty ? '' : jsToString(args[0]);
+          if (store.containsKey(key)) return store[key];
+          return onGetVariable?.call(key);
+        },
         'putVariable': (args) {
           final key = args.isEmpty ? '' : jsToString(args[0]);
-          store[key] = args.length > 1 ? args[1] : null;
+          final value = args.length > 1 ? args[1] : null;
+          store[key] = value;
+          onPutVariable?.call(key, value);
           return null;
         },
         ...?extraMethods,
@@ -277,7 +333,49 @@ JsHostObject createJavaObject({
     );
   }
 
-  return host();
+  final java = host();
+  if (withPackages) {
+    // 规则层的 bindings 默认只注入 `java`，不少漫画源直接写
+    // `java.Packages.java.util.Arrays.copyOfRange`（因为 java 已被 legado 改成
+    // 扩展对象，原版 Rhino 里需用 Packages.java.*）。两条路径都给到。
+    java.props['Packages'] = createPackagesHost();
+  }
+  return java;
+}
+
+/// 独立的 `Packages` 全局绑定（规则层按需加入 bindings）。
+Object? createPackagesHost() {
+  final arrays = JsHostObject(
+    label: 'Arrays',
+    methods: {
+      'copyOfRange': (args) {
+        final src = argumentBytes(args.isEmpty ? null : args[0]);
+        final from = args.length > 1 ? jsToNumber(args[1]).toInt() : 0;
+        final to = args.length > 2 ? jsToNumber(args[2]).toInt() : src.length;
+        if (from < 0 || to < from) {
+          throw JsException('Arrays.copyOfRange 区间非法: $from..$to');
+        }
+        return src.sublist(from, to > src.length ? src.length : to);
+      },
+      'copyOf': (args) {
+        final src = argumentBytes(args.isEmpty ? null : args[0]);
+        final n = args.length > 1 ? jsToNumber(args[1]).toInt() : src.length;
+        return List<int>.generate(n, (i) => i < src.length ? src[i] : 0);
+      },
+      'toString': (args) => argumentBytes(args.isEmpty ? null : args[0]).join(', '),
+    },
+  );
+  return JsHostObject(
+    label: 'Packages',
+    props: {
+      'java': JsHostObject(
+        label: 'java',
+        props: {
+          'util': JsHostObject(label: 'util', props: {'Arrays': arrays}),
+        },
+      ),
+    },
+  );
 }
 
 String _argStr(List<Object?> args) => args.isEmpty ? '' : jsToString(args[0]);
@@ -302,14 +400,18 @@ String _formatDateTime(DateTime dt, String format) {
   return out;
 }
 
-String _decodeBase64Lenient(String s) {
+/// 宽松 base64 解码为原始字节：去空白、URL-safe 字符集归一、补齐 padding。
+List<int> _decodeBase64BytesLenient(String s) {
   var t = s.trim().replaceAll(RegExp(r'\s'), '');
   t = t.replaceAll('-', '+').replaceAll('_', '/');
   while (t.length % 4 != 0) {
     t += '=';
   }
-  return utf8.decode(base64Decode(t), allowMalformed: true);
+  return base64Decode(t);
 }
+
+String _decodeBase64Lenient(String s) =>
+    utf8.decode(_decodeBase64BytesLenient(s), allowMalformed: true);
 
 List<int>? _hexDecodeToBytes(String hex) {
   var h = hex.trim();

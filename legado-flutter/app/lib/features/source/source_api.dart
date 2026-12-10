@@ -156,12 +156,21 @@ class SourceApi {
     return _c.callList('Source.SearchAll', [keyword, page, scope]);
   }
 
-  /// 当前是否有调试会话在跑。
+  /// 跑一次书源调试（对齐原版 `Debug.startDebug`）。
   ///
-  /// 注意：内核（`legado_core`）**没有**注册 `SourceDebug.*` 任何方法——
-  /// 规则引擎的调试打点只在 Kotlin 原版里通过 lifecycle 事件暴露。这里曾按
-  /// Go 版内核的契约写过 `SourceDebug.Running`，调用必然抛「未知方法」，
-  /// 且没有调用方，已删除。调试页改用 `Source.Validate` 的一次性结果。
+  /// [key] 决定链路起点：绝对地址 → 详情；`分类::地址` → 发现；
+  /// `++地址` → 目录；`--地址` → 正文；其它 → 当搜索关键词。
+  ///
+  /// 返回 `{ok, elapsedMs, entries[{level,stage,message,timeMs,elapsedMs?}],
+  /// captures[{step,label,url,statusCode,length,elapsedMs,body}]}`：
+  /// `entries` 是日志，`captures` 是各步**原始响应**（未经规则处理）。
+  static Future<Map<String, dynamic>> debugRun(
+    int sourceId,
+    String key,
+  ) async {
+    final data = await _c.call('SourceDebug.Run', [sourceId, key]);
+    return asStringMap(data);
+  }
 
   // ── 登录 ────────────────────────────────────────────────
 
@@ -206,6 +215,44 @@ class SourceApi {
   /// 粘贴的请求头原文。
   static Future<String> loginHeader(int sourceId) async =>
       '${await _c.call('SourceLogin.Header', [sourceId])}';
+
+  /// 加载网页登录页应带的请求头（书源 header + 粘贴的请求头）。
+  static Future<Map<String, String>> loginHeaders(int sourceId) async {
+    final data = await _c.call('SourceLogin.LoginHeaders', [sourceId]);
+    if (data == null) return const <String, String>{};
+    return (data as Map).map(
+      (k, v) => MapEntry<String, String>('$k', '$v'),
+    );
+  }
+
+  /// 网页登录完成后，把浏览器读回的 cookie 与 UA 导入内核。
+  ///
+  /// [jar] 是结构化 cookie（含 domain/path/HttpOnly/过期时间）；内核按浏览器
+  /// 真实作用域落地。传空时退回 [cookie] 扁平串，按书源地址落库。
+  static Future<Map<String, dynamic>> importWebCookies(
+    int sourceId,
+    String cookie,
+    String userAgent, {
+    List<Map<String, Object?>> jar = const [],
+  }) async {
+    final data = await _c.call('SourceLogin.ImportWebCookies', [
+      sourceId,
+      cookie,
+      userAgent,
+      jar.isEmpty ? '' : jsonEncode(jar),
+    ]);
+    return asStringMap(data);
+  }
+
+  /// 网页登录完成后，把 localStorage 里的 token（access_token / refresh_token）
+  /// 导入内核书源变量表。书源 header 的 `@js:` 规则用 `java.get('access_token')` 读。
+  static Future<Map<String, dynamic>> importWebTokens(
+    int sourceId,
+    Map<String, String> tokens,
+  ) async {
+    final data = await _c.call('SourceLogin.ImportWebTokens', [sourceId, tokens]);
+    return asStringMap(data);
+  }
 
   static Future<void> clearLogin(int sourceId, bool withForm) =>
       _c.call('SourceLogin.Clear', [sourceId, withForm]);

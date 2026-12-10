@@ -24,6 +24,11 @@ void main() {
   late HttpServer server;
   late String base;
 
+  /// 服务端最近一次收到的 Cookie / UA：验证「内核真的把这些头发出去了」，
+  /// 只断言内存里的 cookie 容器是不够的（顶掉登录态的正是发送环节）。
+  String? lastCookie;
+  String? lastUserAgent;
+
   LegadoContext ctx() =>
       LegadoContext(homeDir: home.path, version: 'test', host: 'test');
 
@@ -46,6 +51,8 @@ void main() {
     server.listen((request) async {
       final response = request.response;
       final path = request.uri.path;
+      lastCookie = request.headers.value('cookie');
+      lastUserAgent = request.headers.value('user-agent');
       if (path == '/login') {
         response.headers.add('set-cookie', 'sid=abc123; Path=/');
         response.write('ok');
@@ -187,6 +194,148 @@ void main() {
     expect('${result['openUrl']}', '$base/login');
     expect(result['loggedIn'], false);
     expect('${result['message']}', contains('网页登录'));
+  });
+
+  test('网页登录：导入浏览器完整 cookie 串（含 HttpOnly 项）并落盘', () async {
+    final id = await addSource(url: '$base/s8w', loginUrl: '$base/login');
+    // 浏览器 getCookie 返回的是扁平串，HttpOnly 项与普通项无法区分，
+    // 一律整串导入；这里传一个普通串即可验证通路。
+    final result = await callMap('SourceLogin.ImportWebCookies', [
+      id,
+      'sid=web123; token=xyz',
+      'Mozilla/5.0 (Test WebView)',
+    ]);
+    expect(result['ok'], true);
+    expect(result['loggedIn'], true);
+    expect('${result['cookieMask']}', contains('sid=***'));
+
+    final profile = await callMap('SourceLogin.Profile', [id]);
+    expect(profile['hasCookie'], true);
+    expect('${profile['info']}', contains('网页登录'));
+
+    // 按书源地址落库：cookie.json 里必须能查到，重启后仍生效。
+    final cookieFile = File('${home.path}/cookies.json');
+    expect(cookieFile.readAsStringSync(), contains('web123'));
+  });
+
+  test('ImportWebCookies 空串不误报成功', () async {
+    final id = await addSource(url: '$base/s8e', loginUrl: '$base/login');
+    final result = await callMap('SourceLogin.ImportWebCookies', [id, '', '']);
+    expect(result['ok'], false);
+    expect(result['loggedIn'], false);
+    expect('${result['message']}', contains('没有返回 cookie'));
+  });
+
+  test('ImportWebTokens 落 v_<url>_<key>，供 @js: header 的 java.get 读取', () async {
+    final url = '$base/s8webtoken';
+    final id = await addSource(url: url, loginUrl: '$base/login');
+    final result = await callMap('SourceLogin.ImportWebTokens', [
+      id,
+      {'access_token': 'tok-abc', 'refresh_token': 'ref-xyz'},
+    ]);
+    expect(result['ok'], true);
+    expect(result['loggedIn'], true);
+
+    // 键必须落在 java.put/get 用的前缀下，规则里才读得到。
+    expect(store.daos.cache.get('v_${url}_access_token')?.value, 'tok-abc');
+    expect(store.daos.cache.get('v_${url}_refresh_token')?.value, 'ref-xyz');
+    expect('${result['message']}', contains('凭证'));
+
+    // 空值清除旧 token（换账号时防残留）。
+    final cleared = await callMap('SourceLogin.ImportWebTokens', [
+      id,
+      {'access_token': ''},
+    ]);
+    expect(cleared['ok'], true);
+    expect(store.daos.cache.get('v_${url}_access_token'), isNull);
+  });
+
+  test('LoginHeaders 合并粘贴的请求头，但剔除 Cookie（浏览器自管）', () async {
+    final id = await addSource(url: '$base/s8h');
+    await call('SourceLogin.SaveHeader', [id, 'Cookie: uid=7\nX-Token: abc']);
+    final headers = (await call('SourceLogin.LoginHeaders', [id]) as Map)
+        .cast<String, Object?>();
+    // 浏览器有自己的 cookie jar，旧 Cookie 串塞进去只会与它冲突。
+    expect(headers.containsKey('cookie'), false);
+    expect(headers['x-token'], 'abc');
+  });
+
+  test('结构化 jar：按真实作用域落地并整体替换本站旧 cookie', () async {
+    final id = await addSource(url: '$base/s8j');
+    // 先用「粘贴请求头」写入一份旧会话：cookie 进容器、原文进 source_login。
+    await call('SourceLogin.SaveHeader', [id, 'Cookie: uid=old\nX-Token: abc']);
+
+    final jar = jsonEncode([
+      {
+        'name': 'sid',
+        'value': 'v2',
+        'domain': '127.0.0.1',
+        'hostOnly': true,
+        'path': '/',
+        'secure': false,
+        'httpOnly': true,
+      },
+    ]);
+    final result = await callMap('SourceLogin.ImportWebCookies', [
+      id,
+      'sid=v2',
+      'Mozilla/5.0 (Linux; Android 17) WebViewUA',
+      jar,
+    ]);
+    expect(result['ok'], true);
+    expect(result['loggedIn'], true);
+
+    // 旧 cookie 必须被整体替换：新旧并存时站点取第一条，很可能仍是旧会话。
+    await call('SourceLogin.Check', [id, '']);
+    expect(lastCookie, 'sid=v2');
+    expect(lastCookie, isNot(contains('uid=old')));
+
+    // 粘贴头里的 Cookie 行已清掉，其余头保留。
+    final header = '${await call('SourceLogin.Header', [id])}';
+    expect(header.contains('Cookie:'), false);
+    expect(header, contains('X-Token: abc'));
+  });
+
+  test('结构化 jar：UA 写入 host 覆盖表并随 cookies.json 落盘', () async {
+    final id = await addSource(url: '$base/s8u');
+    const ua = 'Mozilla/5.0 (Linux; Android 17) WebViewUA';
+    await call('SourceLogin.ImportWebCookies', [
+      id,
+      'sid=u1',
+      ua,
+      jsonEncode([
+        {
+          'name': 'sid',
+          'value': 'u1',
+          'domain': '127.0.0.1',
+          'hostOnly': true,
+          'path': '/',
+        },
+      ]),
+    ]);
+
+    // cf_clearance 与 UA 绑定：后续请求必须换成登录时的那个 UA。
+    await call('SourceLogin.Check', [id, '']);
+    expect(lastUserAgent, ua);
+
+    // 重启后仍要生效，所以 UA 覆盖表必须和 cookie 一起落盘。
+    final saved = File('${home.path}/cookies.json').readAsStringSync();
+    expect(saved, contains('userAgents'));
+    expect(saved, contains(ua));
+  });
+
+  test('结构化 jar 为空时退回扁平串，按书源地址落库', () async {
+    final id = await addSource(url: '$base/s8f', loginUrl: '$base/login');
+    final result = await callMap('SourceLogin.ImportWebCookies', [
+      id,
+      'a=1; b=2',
+      '',
+      '',
+    ]);
+    expect(result['ok'], true);
+    expect('${result['cookieMask']}', contains('a=***'));
+    await call('SourceLogin.Check', [id, '']);
+    expect(lastCookie, contains('a=1'));
   });
 
   test('粘贴请求头：提取 Cookie 并保留原文', () async {

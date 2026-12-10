@@ -24,6 +24,11 @@ void main() {
       expect(headers['User-Agent'], contains('Mozilla/5.0'));
     });
 
+    test('漫蛙图床用来源站 Referer（自身 origin 会 403）', () {
+      final headers = imageHeaders('https://s1.gimg.top/abc');
+      expect(headers['Referer'], 'https://manwame.com/');
+    });
+
     test('非法地址也带浏览器 UA，但不伪造 Referer', () {
       final headers = imageHeaders('not a url');
       expect(headers.containsKey('Referer'), isFalse);

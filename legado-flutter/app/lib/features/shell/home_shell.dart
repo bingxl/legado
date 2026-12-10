@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../explore/explore_page.dart';
 import '../me/me_page.dart';
+import '../reader/widgets/tts_mini_bar.dart';
 import '../rss/rss_home_page.dart';
 import '../shelf/shelf_page.dart';
 
@@ -60,17 +61,25 @@ class _HomeShellState extends State<HomeShell> {
                 const MePage(),
               ],
             ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              destinations: [
-                for (final it in _items)
-                  NavigationDestination(
-                    icon: Icon(it.icon),
-                    selectedIcon: Icon(it.selectedIcon),
-                    label: it.label,
-                  ),
+            /// 朗读迷你条贴在导航栏之上：朗读在后台继续时，这里是唯一的
+            /// 应用内控制入口（桌面端没有通知栏）。
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const TtsMiniBar(),
+                NavigationBar(
+                  selectedIndex: _index,
+                  onDestinationSelected: (i) => setState(() => _index = i),
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  destinations: [
+                    for (final it in _items)
+                      NavigationDestination(
+                        icon: Icon(it.icon),
+                        selectedIcon: Icon(it.selectedIcon),
+                        label: it.label,
+                      ),
+                  ],
+                ),
               ],
             ),
           ),

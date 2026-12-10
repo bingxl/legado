@@ -1,13 +1,16 @@
 package flutter.legado.bingxl.cn
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.webkit.CookieManager
-import android.webkit.WebSettings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -20,7 +23,9 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
   companion object {
     private const val CHANNEL = "flutter.legado/pdf"
-    private const val WEBVIEW_CHANNEL = "flutter.legado/webview"
+    private const val TTS_SERVICE_CHANNEL = "flutter.legado/tts_service"
+    private const val TTS_EVENTS_CHANNEL = "flutter.legado/tts_service_events"
+    private const val NOTIFICATION_PERMISSION_REQUEST = 2001
   }
 
   /// 渲染在单线程上串行：PdfRenderer 不是线程安全的，
@@ -40,7 +45,7 @@ class MainActivity : FlutterActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
-    configureWebViewChannel(flutterEngine)
+    configureTtsServiceChannel(flutterEngine)
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
       .setMethodCallHandler { call, result ->
         when (call.method) {
@@ -95,32 +100,70 @@ class MainActivity : FlutterActivity() {
     argument<String>("path")?.takeIf { it.isNotEmpty() }
       ?: throw IllegalArgumentException("缺少 PDF 文件路径")
 
-  /// 反爬人机验证（Cloudflare 五秒盾 / 图片验证码）用的平台能力。
+  /// 朗读前台服务：保活 + 通知栏控制。
   ///
-  /// `webview_flutter` 只提供「写 cookie」，而 `cf_clearance` 是 HttpOnly ——
-  /// 页面 JS 的 `document.cookie` 读不到它，只能由原生侧从浏览器 cookie jar 里取。
-  /// 这里用的就是原版 `WebViewActivity.onPageFinished` 里那套
-  /// `CookieManager.getInstance().getCookie(url)`。
-  private fun configureWebViewChannel(flutterEngine: FlutterEngine) {
-    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WEBVIEW_CHANNEL)
-      .setMethodCallHandler { call, result ->
-        when (call.method) {
-          // 必须留在主线程：CookieManager 内部要求在同一线程访问。
-          "cookies" -> {
-            val url = call.argument<String>("url")
-            if (url.isNullOrEmpty()) {
-              result.error("INVALID_ARGUMENT", "缺少 url", null)
-            } else {
-              result.success(CookieManager.getInstance().getCookie(url))
-            }
-          }
-
-          // 验证时用的 UA 与它绑定：cf_clearance 换了 UA 就失效。
-          "userAgent" -> result.success(WebSettings.getDefaultUserAgent(this))
-
-          else -> result.notImplemented()
+  /// Dart 侧只发 start/update/stop；通知栏上的暂停/上下句/停止通过 EventChannel
+  /// 回传，避免让 service 直接持有 Flutter engine（engine 会随 Activity 重建）。
+  private fun configureTtsServiceChannel(flutterEngine: FlutterEngine) {
+    val messenger = flutterEngine.dartExecutor.binaryMessenger
+    EventChannel(messenger, TTS_EVENTS_CHANNEL).setStreamHandler(
+      object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+          TtsPlaybackService.setEventSink(events)
         }
+
+        override fun onCancel(arguments: Any?) {
+          TtsPlaybackService.setEventSink(null)
+        }
+      },
+    )
+    MethodChannel(messenger, TTS_SERVICE_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "start", "update" -> {
+          requestNotificationPermissionIfNeeded()
+          val action = if (call.method == "start") {
+            TtsPlaybackService.ACTION_START
+          } else {
+            TtsPlaybackService.ACTION_UPDATE
+          }
+          val intent = Intent(this, TtsPlaybackService::class.java).apply {
+            this.action = action
+            putExtra(TtsPlaybackService.EXTRA_TITLE, call.argument<String>("title"))
+            putExtra(TtsPlaybackService.EXTRA_TEXT, call.argument<String>("text"))
+            putExtra(
+              TtsPlaybackService.EXTRA_PLAYING,
+              call.argument<Boolean>("playing") ?: true,
+            )
+          }
+          try {
+            startForegroundService(intent)
+            result.success(null)
+          } catch (e: Exception) {
+            result.error("TTS_SERVICE", e.message, null)
+          }
+        }
+
+        "stop" -> {
+          stopService(Intent(this, TtsPlaybackService::class.java))
+          result.success(null)
+        }
+
+        else -> result.notImplemented()
       }
+    }
+  }
+
+  private fun requestNotificationPermissionIfNeeded() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      return
+    }
+    requestPermissions(
+      arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+      NOTIFICATION_PERMISSION_REQUEST,
+    )
   }
 
   @Synchronized

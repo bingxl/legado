@@ -1,0 +1,37 @@
+import '../../kernel/module.dart';
+import '../../kernel/registry.dart';
+import '../service_args.dart';
+import 'source_debug_service.dart';
+import 'source_fetch_module.dart';
+
+/// 书源调试模块：1 个 `SourceDebug.Run` 方法。
+///
+/// 单独成模块而不是塞进 [SourceFetchModule]：调试要复用抓取链路的
+/// **同一个** service 实例（`SourceFetchModule.instance.service`），
+/// 另起一份会让「调试看到的行为」与「真实抓取」不是同一套。
+class SourceDebugModule extends CoreModule {
+  @override
+  String get name => 'sourcedebug';
+
+  @override
+  List<String> get dependsOn => const ['sourcefetch'];
+
+  @override
+  void register(Registry registry, LegadoContext ctx) {
+    final fetchModule = SourceFetchModule.instance;
+    if (fetchModule == null) throw StateError('书源调试依赖 sourcefetch');
+    final service = SourceDebugService(fetch: fetchModule.service);
+
+    registry.method(
+      'SourceDebug.Run',
+      (args) async => (await service.run(
+        asInt(arg(args, 0)),
+        asText(arg(args, 1)),
+      ))
+          .toJson(),
+      params: const ['sourceID int', 'key string'],
+      doc: '按调试入口真跑一条链路（详情/发现/目录/正文/搜索），'
+          '返回日志条目与各步原始响应；key 语义对齐原版 Debug.startDebug',
+    );
+  }
+}

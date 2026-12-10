@@ -21,3 +21,12 @@ export 'src/net/cloudflare.dart'
         CaptchaHandler,
         HostVerification,
         browserSafeHeaders;
+// 分带倒序图：内核只给纯计算的还原参数（带数），像素还原由宿主用 dart:ui 做。
+export 'src/service/cache/image_decode.dart'
+    show
+        ImageBytesDecode,
+        ImageDecodeContracts,
+        ImageDecodeOutcome,
+        ImageDecodePlan,
+        ImageTransform;
+export 'src/service/cache/image_scramble.dart' show ImageScramble;

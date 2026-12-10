@@ -44,7 +44,19 @@ class ReaderModule extends CoreModule {
     if (store == null || shelf == null) {
       throw StateError('reader 依赖 store/shelf，但依赖模块尚未 register');
     }
-    final images = ImageCacheService(homeDir: ctx.homeDir);
+    final images = ImageCacheService(
+      homeDir: ctx.homeDir,
+      // 图片解密挂到书源抓取服务上：它持有规则上下文（变量/jsLib/cookie），
+      // 缓存层只负责「下载 → 交出去处理 → 覆盖写」。
+      decodeImage: (origin, url, bytes) async {
+        final fetch = sourceFetch?.service;
+        final source = fetch?.sourceByUrl(origin);
+        if (fetch == null || source == null) return null;
+        return fetch.decodeImageBytes(source, url, bytes);
+      },
+      hasDecodeRule: (origin) =>
+          sourceFetch?.service.hasImageDecodeRule(origin) ?? false,
+    );
     _images = images;
     final reader = ReaderService(
       daos: store.daos,

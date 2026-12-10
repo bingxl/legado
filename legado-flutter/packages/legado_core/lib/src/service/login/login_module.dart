@@ -7,7 +7,7 @@ import '../service_args.dart';
 import '../source/source_fetch_module.dart';
 import 'login_service.dart';
 
-/// 书源登录域：7 个 `SourceLogin.*` 方法。
+/// 书源登录域：10 个 `SourceLogin.*` 方法。
 ///
 /// 依赖 `sourcefetch` 而不是自己建网络层：登录态必须和抓取共用同一个
 /// CookieStore，否则会出现「登录成功但正文仍要登录」的灵异现象。
@@ -75,6 +75,57 @@ class LoginModule extends CoreModule {
       (args) async => service.header(asInt(arg(args, 0))),
       params: const ['sourceID int'],
       doc: '粘贴的请求头原文',
+    );
+
+    registry.method(
+      'SourceLogin.LoginHeaders',
+      (args) async => service.loginHeaders(asInt(arg(args, 0))),
+      params: const ['sourceID int'],
+      doc: '加载网页登录页应带的请求头（书源 header + 粘贴的请求头）',
+    );
+
+    registry.method(
+      'SourceLogin.ImportWebCookies',
+      (args) async => (await service.importWebCookies(
+        asInt(arg(args, 0)),
+        asText(arg(args, 1)),
+        asText(arg(args, 2)),
+        jarJson: asText(arg(args, 3)),
+      ))
+          .toJson(),
+      params: const [
+        'sourceID int',
+        'cookie string',
+        'userAgent string',
+        'cookiesJSON string?（结构化 cookie 数组）',
+      ],
+      doc: '网页登录完成后导入浏览器 cookie 与 UA：按真实 domain/path 落地，'
+          '整体替换本站旧 cookie，并清掉粘贴头里的 Cookie 行',
+    );
+
+    registry.method(
+      'SourceLogin.ImportWebTokens',
+      (args) async {
+        final raw = arg(args, 1);
+        final tokens = <String, String>{};
+        if (raw is Map) {
+          raw.forEach((k, v) => tokens['$k'] = '$v');
+        } else if (raw is String && raw.trim().isNotEmpty) {
+          // JSON 对象字符串（`{"access_token":"...","refresh_token":"..."}`）。
+          try {
+            final decoded = jsonDecode(raw);
+            if (decoded is Map) {
+              decoded.forEach((k, v) => tokens['$k'] = '$v');
+            }
+          } on Object catch (_) {
+            // 不是 JSON：当空处理，交由上层提示，不让解析出错打断登录。
+          }
+        }
+        return (await service.importWebTokens(asInt(arg(args, 0)), tokens)).toJson();
+      },
+      params: const ['sourceID int', 'tokens JSON 对象或 Map'],
+      doc: '导入网页登录态里的 localStorage token（如 access_token/refresh_token），'
+          '落到书源变量表供 @js: header 的 java.get 读取',
     );
 
     registry.method(

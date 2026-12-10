@@ -63,7 +63,7 @@ class SourceFetchModule extends CoreModule {
           view.toJson(),
       ],
       params: const ['sourceID int'],
-      doc: '纯本地解析 exploreUrl',
+      doc: '解析 exploreUrl（JSON/JS/文本）；url 空为分组标题，style 为 flex 排版',
     );
     registry.method(
       'Source.Explore',
@@ -77,6 +77,12 @@ class SourceFetchModule extends CoreModule {
       ],
       params: const ['sourceID int', 'url string', 'page int'],
     );
+    // 发现页「刷新」：清掉该源的分类缓存后重新解析。
+    // 落盘之后必须走内核清，只丢 UI 本地缓存会读到同一份旧结果（原版菜单同义）。
+    registry.method('Source.ClearExploreCache', (args) async {
+      fetch.clearExploreCacheOf(asInt(arg(args, 0)));
+      return null;
+    }, params: const ['sourceID int'], doc: '清发现分类缓存（内存 + 落盘）');
     registry.method(
       'Source.Search',
       (args) async => [

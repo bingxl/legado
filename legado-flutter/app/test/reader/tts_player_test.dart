@@ -1,6 +1,37 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado/features/reader/tts_foreground_service.dart';
 import 'package:legado/features/reader/tts_player.dart';
+
+/// 前台服务的测试替身：记录同步调用，并能主动发通知栏按钮事件。
+class FakeForegroundService implements TtsForegroundService {
+  final StreamController<String> _actions = StreamController<String>.broadcast();
+  final List<Map<String, Object?>> calls = <Map<String, Object?>>[];
+
+  @override
+  Stream<String> get actions => _actions.stream;
+
+  @override
+  Future<void> sync({
+    required bool active,
+    required String title,
+    required String text,
+    required bool playing,
+  }) async {
+    calls.add(<String, Object?>{
+      'active': active,
+      'title': title,
+      'text': text,
+      'playing': playing,
+    });
+  }
+
+  void emit(String action) => _actions.add(action);
+
+  void dispose() => _actions.close();
+}
 
 /// 朗读播放器的行为约束。
 ///
@@ -170,7 +201,7 @@ void main() {
   });
 
   group('播放推进', () {
-    Future<TtsPlayer> readyPlayer() async {
+    Future<TtsPlayer> readyPlayer({TtsForegroundService? foreground}) async {
       onCall = (call) async {
         if (call.method == 'getEngines') return <String>['com.example.tts'];
         if (call.method == 'getDefaultEngine') return 'com.example.tts';
@@ -178,7 +209,7 @@ void main() {
         if (call.method == 'speak') return 1;
         return 1;
       };
-      final player = TtsPlayer();
+      final player = TtsPlayer(foregroundService: foreground);
       await player.init();
       player.load(segments(<String>['第一句', '第二句']));
       return player;
@@ -255,6 +286,54 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(player.index, 0);
       expect(player.playing, isFalse);
+    });
+
+    test('播放启动前台服务；暂停保留会话，停止才撤销通知', () async {
+      final foreground = FakeForegroundService();
+      addTearDown(foreground.dispose);
+      final player = await readyPlayer(foreground: foreground);
+      addTearDown(player.dispose);
+      player.load(segments(<String>['第一句', '第二句']));
+      player.notificationTitle = '书 · 章';
+
+      await player.play();
+      await emit('speak.onStart');
+      await Future<void>.delayed(Duration.zero);
+      expect(foreground.calls.last['active'], isTrue);
+      expect(foreground.calls.last['playing'], isTrue);
+      expect(foreground.calls.last['text'], '第一句');
+      expect(foreground.calls.last['title'], '书 · 章');
+
+      await player.pause();
+      expect(player.hasSession, isTrue, reason: '暂停后通知栏还要能点继续');
+      expect(foreground.calls.last['playing'], isFalse);
+
+      await player.stop();
+      expect(player.hasSession, isFalse);
+      expect(foreground.calls.last['active'], isFalse);
+    });
+
+    test('通知栏按钮能跨页面暂停/继续/停止朗读', () async {
+      final foreground = FakeForegroundService();
+      addTearDown(foreground.dispose);
+      final player = await readyPlayer(foreground: foreground);
+      addTearDown(player.dispose);
+      player.load(segments(<String>['第一句', '第二句']));
+      await player.play();
+
+      foreground.emit('pause');
+      await Future<void>.delayed(Duration.zero);
+      expect(player.playing, isFalse);
+      expect(player.hasSession, isTrue);
+
+      foreground.emit('resume');
+      await Future<void>.delayed(Duration.zero);
+      expect(player.playing, isTrue);
+
+      foreground.emit('stop');
+      await Future<void>.delayed(Duration.zero);
+      expect(player.playing, isFalse);
+      expect(player.hasSession, isFalse);
     });
   });
 }

@@ -1,0 +1,50 @@
+[
+  {
+    "bookSourceType": 2,
+    "bookSourceUrl": "https://manwame.com",
+    "bookSourceName": "漫蛙漫画",
+    "bookSourceGroup": "漫画",
+    "bookSourceComment": "manwame.com 图片漫画源（bookSourceType=2）。章节页 HTML 里没有图片，只有内联脚本 var params = '<base64>'，图片清单由前端 CMS.chapter.decrypt 用 AES/CBC/PKCS5 解密得到。密钥 5V&RoR%Jf@pJPydF（16 字节 UTF-8），params base64 解码后前 16 字节是 IV、其余是密文，解密出 JSON.chapter_images（通常为完整 URL）；若为相对路径则按 images_hosts[0] > images_domain > cdnurl > host 的顺序补域名。params 在页面里是 JS 字符串字面量，含 \\/ 与 \\u002b 转义，必须先还原字面量再 base64 解码 —— 内核的 java.base64DecodeToByteArray 已内置还原。搜索 GET /search?q=&page=（不要用 POST，站点对 POST 返回「请求来源无效」）；详情 /book/{id}（无尾斜杠，加尾斜杠 404）；目录内嵌详情页 .chapter-list；正文 /book/{id}/{n}.html。图床校验 Referer，必须是 https://manwame.com/（无 Referer 403）。发现分类取自 /category 的四组真实筛选维度（地区 / 状态 / 排序 / 题材），分页统一用 ?page={{page}}（实测第 1/2/3 页无重复）。验证 2026-12-07：搜索与分类翻页、详情 6 字段、目录内嵌、正文解密 5 张 / 95 张图，图片带 Referer 200、无 Referer 403。",
+    "enabled": true,
+    "enabledExplore": true,
+    "bookUrlPattern": "^https?://(www\\.)?manwame\\.com/book/[^/?#]+$",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\", \"Referer\": \"https://manwame.com/\"}",
+    "searchUrl": "/search?q={{java.encodeURI(key)}}&page={{page}}",
+    "exploreUrl": "最近更新::/update\n国内::/category/area/guonei?page={{page}}\n日本::/category/area/riben?page={{page}}\n韩国::/category/area/hanguo?page={{page}}\n连载::/category/state/lianzai?page={{page}}\n完结::/category/state/wanjie?page={{page}}\n热门人气::/category/order/views?page={{page}}\n更新时间::/category/order/update?page={{page}}\n玄幻::/category/theme/xuanhuan?page={{page}}\n搞笑::/category/theme/gaoxiao?page={{page}}\n格斗::/category/theme/gedou?page={{page}}\n热血::/category/theme/rexue?page={{page}}\n古风::/category/theme/gufeng?page={{page}}\n冒险::/category/theme/maoxian?page={{page}}\n悬疑::/category/theme/xuanyi?page={{page}}\n都市::/category/theme/dushi?page={{page}}\n恋爱::/category/theme/lianai?page={{page}}\n复仇::/category/theme/fuchou?page={{page}}\n科幻::/category/theme/kehuan?page={{page}}\n魔幻::/category/theme/mohuan?page={{page}}\n穿越::/category/theme/chuanyue?page={{page}}\n奇幻::/category/theme/qihuan?page={{page}}\n其他::/category/theme/qita?page={{page}}\n战斗::/category/theme/zhandou?page={{page}}\n生活::/category/theme/shenghuo?page={{page}}\n少女::/category/theme/shaonv?page={{page}}\nC88::/category/theme/C88?page={{page}}\n百合::/category/theme/baihe?page={{page}}",
+    "ruleSearch": {
+      "bookList": ".manga-card",
+      "name": ".manga-meta h3 a@text",
+      "lastChapter": ".manga-meta p@text",
+      "coverUrl": ".manga-cover img@src",
+      "bookUrl": ".manga-cover@href"
+    },
+    "ruleExplore": {
+      "bookList": ".manga-card",
+      "name": ".manga-meta h3 a@text",
+      "lastChapter": ".manga-meta p@text",
+      "coverUrl": ".manga-cover img@src",
+      "bookUrl": ".manga-cover@href"
+    },
+    "ruleBookInfo": {
+      "name": ".comic-profile .profile-text h1@text",
+      "author": ".profile-text p:contains(作者)@text##^作者[：:]\\s*##",
+      "kind": ".tag-strip a@text",
+      "intro": ".intro-text@text",
+      "lastChapter": ".profile-text p:contains(最新) a@text",
+      "coverUrl": ".profile-cover img@src",
+      "canReName": "false"
+    },
+    "ruleToc": {
+      "chapterList": ".chapter-list a",
+      "chapterName": "@text",
+      "chapterUrl": "@href"
+    },
+    "ruleContent": {
+      "content": "@js:\n(function () {\nvar s = String(result);\n// 章节页把整章图片清单放在 var params = '<base64>' 里，AES/CBC/PKCS5 加密。\nvar m = s.match(/params\\s*=\\s*'([^']{100,})'/);\nif (!m) return '';\n// base64DecodeToByteArray 内置还原 JS 字面量转义（\\/ \\u002b），直接返回原始字节。\nvar raw = java.base64DecodeToByteArray(m[1]);\nif (!raw || raw.length < 32) return '';\n// 前 16 字节 = IV，其余 = 密文。\nvar iv = [], data = [];\nfor (var i = 0; i < raw.length; i++) {\n    if (i < 16) iv.push(raw[i]); else data.push(raw[i]);\n}\nvar key = java.strToBytes('5V&RoR%Jf@pJPydF');\nvar txt = java.createSymmetricCrypto('AES/CBC/PKCS5Padding', key, iv).decryptStr(data);\nvar obj = JSON.parse(txt);\nvar imgs = obj.chapter_images || [];\n// 图床域名优先级对齐站点脚本：images_hosts > images_domain > cdnurl > host\nvar host = '';\nif (obj.images_hosts && obj.images_hosts.length) host = obj.images_hosts[0];\nelse if (obj.images_domain) host = obj.images_domain;\nelse if (obj.cdnurl) host = obj.cdnurl;\nelse if (obj.host) host = obj.host;\nelse if (obj.comic_image) host = obj.comic_image;\nhost = String(host).replace(/\\/+$/, '');\nvar out = '';\nfor (var j = 0; j < imgs.length; j++) {\n    var u = String(imgs[j]);\n    if (u.indexOf('://') < 0) u = host + '/' + u.replace(/^\\/+/, '');\n    out += '<img src=\"' + u + '\">';\n}\nreturn out;\n})()",
+      "imageStyle": "FULL"
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000
+  }
+]

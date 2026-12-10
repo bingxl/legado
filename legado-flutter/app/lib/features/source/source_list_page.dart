@@ -451,9 +451,7 @@ class _SourceListPageState extends State<SourceListPage> {
         );
       case _SourceAction.login:
         await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => SourceLoginPage(sourceId: id),
-          ),
+          MaterialPageRoute(builder: (_) => SourceLoginPage(sourceId: id)),
         );
       case _SourceAction.delete:
         await _confirmDelete([id], name: '${source['name'] ?? ''}');
@@ -559,54 +557,56 @@ class _SourceListPageState extends State<SourceListPage> {
     final controller = TextEditingController();
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('加入分组'),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (_groups.isNotEmpty) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    for (final g in _groups)
-                      ActionChip(
-                        label: Text('${g['name'] ?? ''}'),
-                        onPressed: () =>
-                            Navigator.pop(ctx, '${g['name'] ?? ''}'),
-                      ),
-                  ],
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: AlertDialog(
+          title: const Text('加入分组'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_groups.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final g in _groups)
+                        ActionChip(
+                          label: Text('${g['name'] ?? ''}'),
+                          onPressed: () =>
+                              Navigator.pop(ctx, '${g['name'] ?? ''}'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: controller,
+                  decoration: const InputDecoration(
+                    labelText: '新分组名',
+                    hintText: '留空则取消',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
                 ),
-                const SizedBox(height: 12),
               ],
-              TextField(
-                controller: controller,
-                decoration: const InputDecoration(
-                  labelText: '新分组名',
-                  hintText: '留空则取消',
-                  border: OutlineInputBorder(),
-                ),
-                onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-              ),
-            ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: const Text('加入'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('加入'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
     final group = result?.trim() ?? '';
     if (group.isEmpty) return;
     try {
@@ -647,30 +647,32 @@ class _SourceListPageState extends State<SourceListPage> {
     final controller = TextEditingController(text: '我的');
     final v = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('校验关键词'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '用于搜索校验',
-            border: OutlineInputBorder(),
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: AlertDialog(
+          title: const Text('校验关键词'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '用于搜索校验',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
           ),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: const Text('开始校验'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('开始校验'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
     return v;
   }
 
@@ -834,54 +836,63 @@ class _SourceListPageState extends State<SourceListPage> {
 
   Future<void> _importFromText() async {
     final controller = TextEditingController();
+    String? pastedText;
     var overwrite = true;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('粘贴书源 JSON'),
-          content: SizedBox(
-            width: 560,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  minLines: 6,
-                  maxLines: 12,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  decoration: const InputDecoration(
-                    hintText: '支持单个书源对象、书源数组或备份文件',
-                    border: OutlineInputBorder(),
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('粘贴书源 JSON'),
+            content: SizedBox(
+              width: 560,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: controller,
+                    minLines: 6,
+                    maxLines: 12,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: '支持单个书源对象、书源数组或备份文件',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: overwrite,
-                  onChanged: (v) => setLocal(() => overwrite = v),
-                  title: const Text('覆盖同地址书源'),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: overwrite,
+                    onChanged: (v) => setLocal(() => overwrite = v),
+                    title: const Text('覆盖同地址书源'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  pastedText = controller.text;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('导入'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
-            ),
-          ],
         ),
       ),
     );
-    final text = controller.text;
-    controller.dispose();
     if (ok != true) return;
+    final text = pastedText ?? '';
     if (text.trim().isEmpty) {
       _snack('内容为空');
       return;
@@ -891,52 +902,58 @@ class _SourceListPageState extends State<SourceListPage> {
 
   Future<void> _importFromUrl() async {
     final controller = TextEditingController();
+    String? inputUrl;
     var overwrite = true;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('从 URL 导入'),
-          content: SizedBox(
-            width: 520,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: '书源 JSON 地址',
-                    hintText: 'https://…/bookSource.json',
-                    border: OutlineInputBorder(),
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('从 URL 导入'),
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: '书源 JSON 地址',
+                      hintText: 'https://…/bookSource.json',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: overwrite,
-                  onChanged: (v) => setLocal(() => overwrite = v),
-                  title: const Text('覆盖同地址书源'),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: overwrite,
+                    onChanged: (v) => setLocal(() => overwrite = v),
+                    title: const Text('覆盖同地址书源'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  inputUrl = controller.text.trim();
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('导入'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
-            ),
-          ],
         ),
       ),
     );
-    final url = controller.text.trim();
-    controller.dispose();
+    final url = inputUrl ?? '';
     if (ok != true || url.isEmpty) return;
     await _runImport(() => SourceApi.importFromUrl(url, overwrite: overwrite));
   }
@@ -1037,6 +1054,36 @@ class _SourceListPageState extends State<SourceListPage> {
   }
 }
 
+/// 让 dialog 里的 TextEditingController 随 dialog 一起销毁。
+///
+/// `showDialog` 的 Future 在 `Navigator.pop()` 时就完成，此时 dialog 的退出
+/// 动画仍在进行、TextField 还在树中。若在 await 之后立即 dispose controller，
+/// TextField 会在后续帧访问已释放的对象，破坏 element 依赖并触发
+/// `InheritedElement._dependents.isEmpty` 断言。
+///
+/// Flutter 卸载 element 时先子后父，所以 Scope 的 dispose 一定晚于 TextField，
+/// controller 的生命周期与输入框完全一致。
+class _DialogControllerScope extends StatefulWidget {
+  const _DialogControllerScope({required this.controller, required this.child});
+
+  final TextEditingController controller;
+  final Widget child;
+
+  @override
+  State<_DialogControllerScope> createState() => _DialogControllerScopeState();
+}
+
+class _DialogControllerScopeState extends State<_DialogControllerScope> {
+  @override
+  void dispose() {
+    widget.controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// 分组管理对话框：重命名 / 删除 / 新建。
 class _GroupManagerDialog extends StatefulWidget {
   const _GroupManagerDialog({required this.groups});
@@ -1055,26 +1102,28 @@ class _GroupManagerDialogState extends State<_GroupManagerDialog> {
     final controller = TextEditingController(text: oldName);
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('重命名分组'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: AlertDialog(
+          title: const Text('重命名分组'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty || trimmed == oldName) return;
     await _guard(() => SourceApi.renameGroup(oldName, trimmed));
@@ -1106,30 +1155,32 @@ class _GroupManagerDialogState extends State<_GroupManagerDialog> {
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('新建分组'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '分组名（建好后在书源菜单里加入）',
-            border: OutlineInputBorder(),
+      builder: (ctx) => _DialogControllerScope(
+        controller: controller,
+        child: AlertDialog(
+          title: const Text('新建分组'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: '分组名（建好后在书源菜单里加入）',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
           ),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: const Text('创建'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('创建'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
     // core 没有「空分组」概念：分组由书源字段聚合而来，
     // 因此这里只能提示用户用「加入分组」落第一个源。
     if (name != null && name.trim().isNotEmpty) {

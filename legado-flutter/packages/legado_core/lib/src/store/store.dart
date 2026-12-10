@@ -141,6 +141,17 @@ class StoreModule extends CoreModule {
   }
 
   @override
+  void onReady(LegadoContext ctx) {
+    // 清掉 `caches` 表里已经过期的行。
+    //
+    // 过期判断在读取侧（`CacheDao.getValid`）也做，但行本身不会自己消失：
+    // 书源 `cache.put(k, v, saveTime)` 与 `java.cacheFile(u, saveTime)` 每次换
+    // key 都留一行，不清理的话库会一直长。`deadline = 0`（永不过期）不动。
+    // 原版靠 ACache 的 saveTime 在文件层过期，等价语义。
+    _daos?.cache.clearDeadline(DateTime.now().millisecondsSinceEpoch);
+  }
+
+  @override
   Future<void> close() async {
     _db?.close();
     _db = null;

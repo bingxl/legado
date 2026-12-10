@@ -13,6 +13,7 @@ import '../../kernel/errors.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
 import '../cache/image_cache_service.dart';
+import '../cache/image_decode.dart';
 import '../replacerule/replacement_processor.dart';
 import '../setting/settings_service.dart';
 import '../shelf/shelf_service.dart';
@@ -145,7 +146,12 @@ class ReaderService {
       if (downloadImages && images.isNotEmpty) {
         final cache = _images;
         if (cache != null && !cache.hasAllImages(bookId, index, images)) {
-          unawaited(cache.downloadChapter(bookId, index, images));
+          unawaited(cache.downloadChapter(
+            bookId,
+            index,
+            images,
+            origin: book.origin,
+          ));
         }
       }
     } else {
@@ -195,6 +201,7 @@ class ReaderService {
       chapter.title = chapterTitle;
       _daos.chapter.update(chapter);
     }
+    final plans = await _imagePlansFor(book, bookId, index, images);
 
     return <String, Object?>{
       'bookId': bookId,
@@ -206,6 +213,10 @@ class ReaderService {
       // 只返回存在的文件，缓存还没下完时自然回落到 Image.network。
       'imagePaths': _images?.cachedPaths(bookId, index, images) ??
           <String, String>{},
+      // 像素级变换（分带倒序等）：`原始 URL → {op, bands}`。UI 拿不到书源规则，
+      // 又不能让内核做像素操作，所以由内核把「这张图该怎么还原」算好带下去。
+      // 只返回真正需要变换的图，明文图不占字段。
+      if (plans.isNotEmpty) 'imagePlans': plans,
       if (cached != null) 'fromCache': true,
       if (chapter.isVip) 'isVip': true,
       if (chapter.isPay) 'isPay': true,
@@ -213,6 +224,49 @@ class ReaderService {
       'nextIndex': index + 1 < total ? index + 1 : -1,
       'totalChapters': total,
     };
+  }
+
+  /// 本章需要像素变换的图片：`原始 URL → {op, bands}`。
+  ///
+  /// 来源优先级：
+  /// 1. 书源 `imageDecode` 的静态 JSON 声明（O(1)，不跑脚本）；
+  /// 2. 下载阶段 JS 规则返回的 transform（`ImageCacheService` 内存表）；
+  /// 3. 逐图跑一次规则探测（`probeImageTransform`，约 0.7ms/张，带缓存）。
+  ///
+  /// 第 3 条是「首屏就能正确还原」的关键：下载是异步的，等它记完 plan 用户
+  /// 已经看到第一屏错位图了。探测只读规则、不下网络，成本可控。
+  Future<Map<String, Object?>> _imagePlansFor(
+    Book book,
+    int bookId,
+    int index,
+    List<String> images,
+  ) async {
+    if (images.isEmpty || book.isLocal) return const <String, Object?>{};
+    final source = _sourceFetch?.sourceByUrl(book.origin);
+    final out = <String, Object?>{};
+    for (final url in images) {
+      var plan = source == null
+          ? null
+          : ImageDecodeContracts.staticTransformFor(source, url);
+      plan ??= _images?.planOf(bookId, index, url);
+      plan ??= await _probePlan(source, url);
+      if (plan != null) out[url] = plan.toJson();
+    }
+    return out;
+  }
+
+  /// 探测结果按「书源 + 地址」缓存：同一章重进、翻回来都不再执行规则。
+  final Map<String, ImageTransform?> _planCache = <String, ImageTransform?>{};
+
+  Future<ImageTransform?> _probePlan(BookSource? source, String url) async {
+    if (source == null) return null;
+    final key = '${source.bookSourceUrl}|$url';
+    if (_planCache.containsKey(key)) return _planCache[key];
+    final plan = await _sourceFetch?.probeImageTransform(source, url);
+    // 缓存只在进程内有效；上限防止长期运行攒出几万个带签名的地址。
+    if (_planCache.length >= 4000) _planCache.clear();
+    _planCache[key] = plan;
+    return plan;
   }
 
   /// 取本地书的源文件绝对路径。
@@ -570,6 +624,7 @@ class ReaderService {
         book.bookUrl,
         chapter.index,
         images,
+        origin: book.origin,
       ));
     }
   }
@@ -584,12 +639,18 @@ class ReaderService {
     int bookId,
     String bookUrl,
     int index,
-    List<String> images,
-  ) async {
+    List<String> images, {
+    String? origin,
+  }) async {
     final cache = _images;
     if (cache == null) return;
     try {
-      final bytes = await cache.downloadChapter(bookId, index, images);
+      final bytes = await cache.downloadChapter(
+        bookId,
+        index,
+        images,
+        origin: origin,
+      );
       if (bytes <= 0 || _closed) return;
       final current = _daos.chapterCache.get(bookUrl, index);
       if (current == null) return;

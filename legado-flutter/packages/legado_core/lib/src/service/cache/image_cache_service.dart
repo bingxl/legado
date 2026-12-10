@@ -1,9 +1,26 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
 import '../../net/net.dart';
+import 'image_decode.dart';
+
+final Logger _log = Logger('legado.image');
+
+/// 图片字节处理入口（由 service 层接线到书源规则）。
+///
+/// 返回 `null` 表示规则执行失败：缓存层保留原图，只记日志。
+typedef ImageDecoder = Future<ImageDecodeOutcome?> Function(
+  String origin,
+  String url,
+  Uint8List bytes,
+);
+
+/// 书源是否配置了解密规则；false 时走原来的直接下载路径，零额外开销。
+typedef ImageDecodeProbe = bool Function(String origin);
 
 /// 网络书图片的磁盘缓存。
 ///
@@ -22,13 +39,31 @@ class ImageCacheService {
     required String homeDir,
     NetClient? net,
     Downloader? downloader,
+    ImageDecoder? decodeImage,
+    ImageDecodeProbe? hasDecodeRule,
   })  : _homeDir = homeDir,
         _net = net ?? NetClient(),
-        _downloader = downloader;
+        _downloader = downloader,
+        _decodeImage = decodeImage,
+        _hasDecodeRule = hasDecodeRule;
 
   final String _homeDir;
   final NetClient _net;
   Downloader? _downloader;
+
+  /// 书源图片解密（`imageDecode`）；为 null 时整条解密路径不存在。
+  final ImageDecoder? _decodeImage;
+  final ImageDecodeProbe? _hasDecodeRule;
+
+  /// 下载时算出的像素变换：`bookId/index/url → 变换`。
+  ///
+  /// 只有「JS 规则返回 transform」的站点需要它；静态声明（`imageDecode`
+  /// 直接写 JSON）在 `Reader.GetContent` 里 O(1) 就能判定，不走这张表。
+  final Map<String, ImageTransform> _plans = <String, ImageTransform>{};
+
+  /// 读取下载阶段记下的变换（UI 渲染前的兜底来源）。
+  ImageTransform? planOf(int bookId, int index, String url) =>
+      _plans['$bookId/$index/$url'];
 
   Downloader get downloader => _downloader ??= Downloader(client: _net);
 
@@ -101,11 +136,17 @@ class ImageCacheService {
   ///
   /// 单张失败不影响其它张，也不让整章缓存失败 —— 原版 `BookHelp.saveImage`
   /// 内部同样吞掉单图异常。取消由调用方传 [cancel]（缓存任务的 Cancel）。
+  ///
+  /// 书源配置了 `imageDecode` 时，[origin] 用来查书源：下载完成后读回字节、
+  /// 跑一次解密，再把解密结果覆盖写回同一路径（对齐原版
+  /// `BookHelp.saveImage` 的「下载 → ImageUtils.decode → writeImage」）。
+  /// 磁盘上永远是「可离线直接渲染」的最终字节，显示层不需要关心是否加密。
   Future<int> downloadChapter(
     int bookId,
     int index,
     Iterable<String> urls, {
     CancelToken? cancel,
+    String? origin,
   }) async {
     if (_homeDir.isEmpty) return 0;
     final tasks = <DownloadTask>[];
@@ -134,12 +175,74 @@ class ImageCacheService {
     if (tasks.isEmpty) return bytes;
 
     final statuses = await downloader.downloadAll(tasks, cancel: cancel);
+    // 书源有解密规则时，把本次下载成功的图逐张过一遍规则。放在下载之后
+    // 而不是替换下载器：断点续传/限流/原子落盘都由 Downloader 保证，
+    // 这里只做「读回 → 解密 → 覆盖写」，失败就保留原图。
+    await _decodeDownloaded(bookId, index, origin, tasks, statuses);
     for (var i = 0; i < statuses.length; i++) {
       if (statuses[i] != DownloadStatus.done) continue;
       final file = File(tasks[i].savePath);
       if (file.existsSync()) bytes += file.lengthSync();
     }
     return bytes;
+  }
+
+  Future<void> _decodeDownloaded(
+    int bookId,
+    int index,
+    String? origin,
+    List<DownloadTask> tasks,
+    List<DownloadStatus> statuses,
+  ) async {
+    final decoder = _decodeImage;
+    if (decoder == null || origin == null || origin.isEmpty) return;
+    if (!(_hasDecodeRule?.call(origin) ?? false)) return;
+    for (var i = 0; i < tasks.length; i++) {
+      if (statuses[i] != DownloadStatus.done) continue;
+      final file = File(tasks[i].savePath);
+      if (!file.existsSync()) continue;
+      Uint8List raw;
+      try {
+        raw = await file.readAsBytes();
+      } on Object {
+        continue;
+      }
+      if (raw.isEmpty) continue;
+      final url = tasks[i].uri.toString();
+      ImageDecodeOutcome? outcome;
+      try {
+        outcome = await decoder(origin, url, raw);
+      } on Object catch (e) {
+        _log.warning('图片解密异常，保留原图: $e');
+        continue;
+      }
+      if (outcome == null) {
+        // 规则失效/数据异常：保留原图，用户至少还能看到「未解密」的图，
+        // 比整页破图可诊断得多（与原版 AppLog.put 的行为一致）。
+        _log.warning('图片解密失败，保留原图: ${tasks[i].uri.host}');
+        continue;
+      }
+      final transform = outcome.transform;
+      if (transform != null) {
+        _plans['$bookId/$index/$url'] = transform;
+      }
+      if (!_sameBytes(raw, outcome.bytes)) {
+        try {
+          await file.writeAsBytes(outcome.bytes, flush: true);
+        } on Object catch (e) {
+          _log.warning('解密结果写盘失败: $e');
+        }
+      }
+    }
+  }
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   void close() {
@@ -181,16 +284,33 @@ class ImageCacheService {
   ///
   /// 内核不能依赖 Flutter 应用包，这里复制一份纯 Dart 实现。改规则时两边
   /// 要一起改，否则「在线能看、缓存下来 403」会非常难排查。
+  ///
+  /// 例外：部分图床（漫蛙 s1.gimg.top）的 Referer 校验白名单是**来源站点**
+  /// 而非图床自身，用图片 origin 会 403。这里按图床 host 后缀给出来源站覆盖，
+  /// key 是图床 host 后缀，value 是要求的 Referer。新增站点往表里加即可。
+  static const Map<String, String> _refererOverrides = <String, String>{
+    'gimg.top': 'https://manwame.com/',
+  };
+
   static Map<String, String> imageRequestHeaders(String url) {
     final uri = Uri.tryParse(url);
+    final host = uri?.host.toLowerCase() ?? '';
+    String? override;
+    for (final entry in _refererOverrides.entries) {
+      if (host == entry.key || host.endsWith('.${entry.key}')) {
+        override = entry.value;
+        break;
+      }
+    }
     final origin = uri != null && uri.host.isNotEmpty
         ? '${uri.scheme}://${uri.host}/'
         : '';
+    final referer = override ?? origin;
     return <String, String>{
       'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      if (origin.isNotEmpty) 'Referer': origin,
+      if (referer.isNotEmpty) 'Referer': referer,
     };
   }
 

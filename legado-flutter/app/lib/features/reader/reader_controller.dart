@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:legado_core/legado_core.dart' show ImageTransform;
 
 import '../../core/bridge/api.dart';
 import '../../core/bridge/legado_client.dart';
@@ -25,6 +26,25 @@ Map<String, String> parseCachedImagePaths(Object? raw) {
     paths[normalized] = '$value';
   });
   return paths;
+}
+
+/// core 的 `Reader.GetContent.imagePlans` 是「原始 URL → {op, bands}」。
+///
+/// 只有书源声明了像素级解密（如分带倒序）才会返回；没有声明的图不在表里，
+/// 按原图渲染。未知 `op` 保留下来，交给渲染层决定是否支持（当前只认
+/// `bandUnshuffle`），这样内核以后加算法不用同步改 App 的解析层。
+Map<String, ImageTransform> parseImagePlans(Object? raw) {
+  final plans = <String, ImageTransform>{};
+  if (raw is! Map) return plans;
+  raw.forEach((key, value) {
+    if (value is! Map) return;
+    final op = '${value['op'] ?? ''}'.trim();
+    if (op.isEmpty) return;
+    final bands = value['bands'];
+    final parsed = bands is num ? bands.toInt() : int.tryParse('$bands');
+    plans[normalizeImageUrl('$key') ?? '$key'] = ImageTransform(op, bands: parsed);
+  });
+  return plans;
 }
 
 /// 阅读器数据/排版状态。
@@ -107,6 +127,15 @@ class ReaderController extends ChangeNotifier {
   String? imagePathOf(String url) =>
       _imagePaths[normalizeImageUrl(url) ?? url];
 
+  /// 内核算好的像素变换：`归一化 URL → 算法`（来自 `Reader.GetContent.imagePlans`）。
+  ///
+  /// 书源声明式解密的核心：App 只按 plan 执行，不按 URL 猜站点。
+  Map<String, ImageTransform> _imagePlans = const {};
+
+  /// 某张图该怎么还原；没有声明则返回 null，按原图渲染。
+  ImageTransform? planOf(String url) =>
+      _imagePlans[normalizeImageUrl(url) ?? url];
+
   /// 文字章正文里的插图地址（按正文出现顺序）。
   /// 双击插图时用它作为全屏看图的图源列表。
   List<String> get inlineImages =>
@@ -154,14 +183,19 @@ class ReaderController extends ChangeNotifier {
   int get imageCount => _images.length;
   int get imageIndex => _imageIndex;
 
-  /// 由漫画视图滚动时同步；只在真正换图时通知，避免每帧 rebuild 整页。
-  void noteImageIndex(int index) {
+  /// 由漫画视图滚动时同步当前图片索引。
+  ///
+  /// [notify] 默认 false：滚动过程中每换一张图都会调到这里，一路 notify
+  /// 就等于「滑过几张图就 setState 几次」，整个阅读页（含 ListView 的所有
+  /// 可见项）跟着重建 —— 这是滚动卡顿的主要来源。菜单关着时没人需要这份
+  /// 通知，只记进度；菜单开着（进度条可见）才通知刷新。
+  void noteImageIndex(int index, {bool notify = false}) {
     if (_images.isEmpty) return;
     final clamped = index.clamp(0, _images.length - 1);
     if (clamped == _imageIndex) return;
     _imageIndex = clamped;
     _scheduleSave();
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   PageSlice? get currentPage {
@@ -313,6 +347,7 @@ class ReaderController extends ChangeNotifier {
       imageUrls: content.imageUrls,
       images: images,
       imagePaths: paths,
+      imagePlans: parseImagePlans(map['imagePlans']),
     );
     _cache[index] = result;
     if (_cache.length > _maxCachedChapters) {
@@ -435,6 +470,7 @@ class ReaderController extends ChangeNotifier {
       _imageUrls = data.imageUrls;
       _images = data.images;
       _imagePaths = data.imagePaths;
+      _imagePlans = data.imagePlans;
       _hasContent =
           _paragraphs.any((p) => p.trim().isNotEmpty) ||
           _imageUrls.isNotEmpty ||
@@ -458,6 +494,7 @@ class ReaderController extends ChangeNotifier {
       _imageUrls = const {};
       _images = const [];
       _imagePaths = const {};
+      _imagePlans = const {};
       _pages = const [];
       _hasContent = false;
       _error = '${e.code}: ${e.message}';
@@ -469,6 +506,7 @@ class ReaderController extends ChangeNotifier {
       _imageUrls = const {};
       _images = const [];
       _imagePaths = const {};
+      _imagePlans = const {};
       _pages = const [];
       _hasContent = false;
       _error = '$e';
@@ -691,6 +729,7 @@ class _ChapterData {
     required this.imageUrls,
     required this.images,
     this.imagePaths = const {},
+    this.imagePlans = const {},
   });
 
   final String title;
@@ -698,4 +737,5 @@ class _ChapterData {
   final Map<int, String> imageUrls;
   final List<String> images;
   final Map<String, String> imagePaths;
+  final Map<String, ImageTransform> imagePlans;
 }

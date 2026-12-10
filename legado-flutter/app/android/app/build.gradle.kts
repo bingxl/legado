@@ -61,6 +61,14 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            // debug 包只打 arm64-v8a：真机调试用不到 x86_64 / armeabi-v7a，
+            // 这两份 libflutter.so 合计约 66 MB，是 debug APK 体积的主要来源。
+            // release 不做限制，仍出全架构包。
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

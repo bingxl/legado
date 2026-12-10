@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/bridge/api.dart';
 import '../../core/bridge/legado_client.dart';
+import '../../core/input/arrow_keys.dart';
 import '../../core/widgets/copy_links.dart';
 import 'progress.dart';
 import 'widgets/error_retry_view.dart';
@@ -228,8 +230,30 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
           ),
         ],
       ),
-      body: _body(),
+      body: Focus(autofocus: true, onKeyEvent: _onKey, child: _body()),
     );
+  }
+
+  /// 方向键翻页（本地漫画一屏一页，四个方向键都当翻页）。
+  ///
+  /// 走 `animateToPage` 而不是直接改 `_index`：PageView 的页码由它自己维护，
+  /// 绕过控制器改下标会让「当前页」与滚动位置脱节。
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final step = arrowPageStep(event.logicalKey);
+    if (step == 0 || _pageCount == 0) return KeyEventResult.ignored;
+    final target = (_index + step).clamp(0, _pageCount - 1);
+    final controller = _controller;
+    if (target != _index && controller != null) {
+      unawaited(
+        controller.animateToPage(
+          target,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        ),
+      );
+    }
+    return KeyEventResult.handled;
   }
 
   Widget _body() {

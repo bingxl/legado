@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
@@ -17,8 +20,11 @@ import '../../store/dao/book_source_dao.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
 import '../../util/url.dart';
+import '../cache/image_decode.dart';
 import '../replacerule/replacement_processor.dart';
 import 'chapter_progress_match.dart';
+import 'explore_kind_cache.dart';
+import 'source_debug_capture.dart';
 import '../shelf/shelf_service.dart';
 
 final Logger _log = Logger('legado.js');
@@ -35,17 +41,33 @@ void _logJsMessage(String level, String msg) {
 }
 
 /// 发现分类视图。
+///
+/// 对应 Kotlin `ExploreKind`（`title` / `url` / `style`），并额外带 `paged`。
 class ExploreKindView {
- const ExploreKindView({required this.title, required this.url, this.paged = true});
+  const ExploreKindView({
+    required this.title,
+    required this.url,
+    this.paged = true,
+    this.style = ExploreKindStyle.none,
+  });
 
   final String title;
   final String url;
   final bool paged;
 
+  /// Flexbox 布局参数（`layout_flexBasisPercent` 等），只影响发现页排版。
+  final ExploreKindStyle style;
+
+  /// 分组/分割项：原版用「`url` 为空」表示不可点击的小标题，
+  /// 一般配合 `style.layout_flexBasisPercent = 1` 占满整行（见 `ExploreAdapter.upKindList`）。
+  bool get isGroup => url.trim().isEmpty;
+
   Map<String, Object?> toJson() => <String, Object?>{
         'title': title,
         'url': url,
         'paged': paged,
+        'group': isGroup,
+        'style': style.toJson(),
       };
 }
 
@@ -160,11 +182,20 @@ class SourceFetchService {
   final NetClient _net;
   final JsEngine _js;
 
-  /// 书源脚本里 `cache.put/get` 的存储。
+  /// 发现分类的落盘缓存（只存 JS 输出，对齐原版 ACache("explore")）。
+  late final ExploreKindCache _exploreCache = ExploreKindCache(_daos.cache);
+
+  /// 发现分类的进程内缓存（对齐原版 `exploreKindsMap`）。
   ///
-  /// 原版 `CacheManager` 会落盘并按 saveTime 过期；书源实际只用它跨规则传
-  /// 临时值（token、页面里的动态 key），进程内共享一份 Map 就够用。
-  final Map<String, Object?> _jsCache = <String, Object?>{};
+  /// 落盘只在 JS 形态发生，静态规则每次都要重新切一遍；发现页展开、
+  /// 收起、再展开会重复解析，这里挡掉。键同样是 `md5(源地址 + 规则)`，
+  /// 所以规则一改自然换键。上限见 [_exploreMemoLimit]。
+  final Map<String, List<ExploreKindView>> _exploreMemo =
+      <String, List<ExploreKindView>>{};
+
+  /// 内存缓存条数上限。一个书源一条，正常用户几十个源；128 足够，
+  /// 又不至于把几百个源的分类列表长期钉在内存里。
+  static const int _exploreMemoLimit = 128;
 
   /// 按书源 `concurrentRate` 限速（每个书源一个闸门，见 [SourceRateGate]）。
   final SourceRateGateRegistry _rateGates = SourceRateGateRegistry();
@@ -181,11 +212,47 @@ class SourceFetchService {
   /// 登录域复用的脚本引擎（jsLib、java 宿主、限流都跟抓取链路一致）。
   JsEngine get js => _js;
 
+  /// 调试打点：非空时，各步抓到的**原始响应**会交给它（书源调试页用）。
+  ///
+  /// 之所以放在 service 上而不是把调试逻辑写进各抓取方法：埋点只多一次
+  /// null 判断，正常抓取路径完全不受影响；调试会话结束后置回 null 即可。
+  /// 并发场景（阅读器同时在抓别的书）由调用方按 `sourceUrl` 过滤。
+  void Function(SourceDebugCapture capture)? debugSink;
+
+  void _emitCapture({
+    required BookSource source,
+    required String step,
+    required String label,
+    required HttpResponse response,
+    required String body,
+    required int elapsedMs,
+  }) {
+    final sink = debugSink;
+    if (sink == null) return;
+    sink(SourceDebugCapture(
+      sourceUrl: source.bookSourceUrl,
+      step: step,
+      label: label,
+      url: response.finalUri.toString(),
+      statusCode: response.statusCode,
+      body: body,
+      elapsedMs: elapsedMs,
+    ));
+  }
+
   /// 按整数 ID 取书源。找不到抛 NOT_FOUND。
   BookSource requireSource(int id) => _requireSource(id);
 
-  /// 书源自带的请求头（`header` 字段的 JSON）。
+  /// 书源自带的请求头（`header` 字段的 JSON，静态部分）。
   Map<String, String> headersOf(BookSource source) => _sourceHeaders(source);
+
+  /// 书源请求头的完整形态：静态 JSON + `@js:` 动态求值结果。
+  /// 登录页等需要完整请求头（含 UA）的场景必须走这里——`header` 若写成
+  /// `@js:`（Bearer token 站点），静态解析拿不到任何头。
+  Future<Map<String, String>> headersOfAsync(BookSource source) async => {
+        ..._sourceHeaders(source),
+        ...await _dynamicHeaders(source),
+      };
 
   /// 构造带网络能力的 `java` 宿主（登录脚本要 `java.ajax/post`）。
   Object javaHostOf(BookSource source, {Map<String, String>? variables}) =>
@@ -237,13 +304,53 @@ class SourceFetchService {
   /// 载入持久化的 cookie（幂等；失败不阻塞抓取）。
   Future<void> restoreCookies() {
     if (_cookiePath.isEmpty) return Future<void>.value();
-    return _cookiesLoaded ??= _net.loadCookies(_cookiePath);
+    return _cookiesLoaded ??= _restoreCookieFile();
   }
 
-  /// 把当前 cookie 落盘。登录成功后必须调，否则进程重启登录态就没了。
+  /// 把当前 cookie 与 UA 覆盖表落盘。
+  ///
+  /// 两者必须一起存：Cloudflare 的 `cf_clearance` 与 UA 绑定，只存 cookie 的话
+  /// 重启后 UA 回到默认值，凭证直接作废——现场表现就是「昨天登录好了，
+  /// 今天打开又要验证」，用户会以为登录没保存。
   Future<void> persistCookies() async {
     if (_cookiePath.isEmpty) return;
-    await _net.saveCookies(_cookiePath);
+    final file = File(_cookiePath);
+    final dir = file.parent;
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final root = <String, Object?>{
+      ..._net.cookies.toJson(),
+      'userAgents': _net.guard.state.userAgentOverrides,
+    };
+    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(root));
+  }
+
+  /// 读 `cookies.json`：cookie 交给容器合并，UA 覆盖表回填给反爬守卫。
+  ///
+  /// 不用 `CookieStore.load` 是因为同一个文件里还存着 UA 覆盖表，
+  /// 那只认 `cookies` 字段，会把它整段忽略掉。
+  Future<void> _restoreCookieFile() async {
+    final file = File(_cookiePath);
+    try {
+      if (!await file.exists()) return;
+      final text = await file.readAsString();
+      if (text.trim().isEmpty) return;
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return;
+      final root = decoded.cast<String, Object?>();
+      _net.cookies.fromJson(root);
+      final uas = root['userAgents'];
+      if (uas is Map) {
+        uas.forEach((host, ua) {
+          if (ua is String && ua.trim().isNotEmpty) {
+            _net.guard.state.setUserAgent('$host', ua);
+          }
+        });
+      }
+    } catch (_) {
+      // 损坏的 cookie 文件不能挡住抓取：宁可当作没有登录态。
+    }
   }
 
   void close() {
@@ -289,32 +396,88 @@ class SourceFetchService {
     var raw = (source.exploreUrl ?? '').trim();
     if (raw.isEmpty) return const [];
 
+    // md5(源地址 + 规则)：规则一改 key 就变，缓存自动失效（原版同款）。
+    final memoKey = ExploreKindCache.keyOf(source.bookSourceUrl, raw);
+    final memo = _exploreMemo[memoKey];
+    if (memo != null) return memo;
+
     // JS 形态：截出脚本正文并执行，结果（可能是 JSON 数组或 `标题::URL&&...`
     // 文本）覆盖 raw，继续走下面的通用解析。
     final lower = raw.toLowerCase();
     if (lower.startsWith('<js>') || lower.startsWith('@js:')) {
-      final String code;
-      if (lower.startsWith('@js:')) {
-        code = raw.substring(4);
+      // 先看落盘缓存：脚本可能要发好几次网络请求拼分类地址，结果稳定，
+      // 原版也是「有缓存就不再执行」。静态文本/JSON 不走这一步。
+      final cached = _exploreCache.read(memoKey);
+      if (cached != null) {
+        raw = cached;
       } else {
-        // 容错：`</js>` 缺失也不崩（对齐 Go webbook.exploreKindsJS）。
-        final close = RegExp(r'</js>\s*$', caseSensitive: false).firstMatch(raw);
-        code = raw.substring(4, close?.start ?? raw.length);
+        final String code;
+        if (lower.startsWith('@js:')) {
+          code = raw.substring(4);
+        } else {
+          // 容错：`</js>` 缺失也不崩（对齐 Go webbook.exploreKindsJS）。
+          final close = RegExp(r'</js>\s*$', caseSensitive: false).firstMatch(raw);
+          code = raw.substring(4, close?.start ?? raw.length);
+        }
+        String text;
+        try {
+          // 用 _contextOf 共享 java/source/@put 等绑定（对齐 Kotlin runScriptWithContext）。
+          final value = await _contextOf(source).evalJs(code, null);
+          text = (value?.toString() ?? '').trim();
+        } on Object catch (e) {
+          // 不让脚本文本冒充分类；按 Kotlin 约定塞 ERROR 分类供 UI 展示。
+          // 失败结果**不落盘**，否则站点临时抽风会把错结果钉死。
+          _log.warning('发现分类 JS 执行失败: $e');
+          return [ExploreKindView(title: 'ERROR:$e', url: e.toString())];
+        }
+        if (text.isEmpty) return const [];
+        _exploreCache.write(memoKey, text);
+        raw = text;
       }
-      String text;
-      try {
-        // 用 _contextOf 共享 java/source/@put 等绑定（对齐 Kotlin runScriptWithContext）。
-        final value = await _contextOf(source).evalJs(code, null);
-        text = (value?.toString() ?? '').trim();
-      } on Object catch (e) {
-        // 不让脚本文本冒充分类；按 Kotlin 约定塞 ERROR 分类供 UI 展示。
-        _log.warning('发现分类 JS 执行失败: $e');
-        return [ExploreKindView(title: 'ERROR:$e', url: e.toString())];
-      }
-      if (text.isEmpty) return const [];
-      raw = text;
     }
 
+    final kinds = _parseExploreKinds(raw);
+    _rememberExploreMemo(memoKey, kinds);
+    return kinds;
+  }
+
+  /// 内存缓存写入并按上限淘汰最早的条目。
+  void _rememberExploreMemo(String key, List<ExploreKindView> kinds) {
+    if (_exploreMemo.length >= _exploreMemoLimit && !_exploreMemo.containsKey(key)) {
+      _exploreMemo.remove(_exploreMemo.keys.first);
+    }
+    _exploreMemo[key] = kinds;
+  }
+
+  /// 清掉某个书源的发现分类缓存（内存 + 落盘）。
+  ///
+  /// 对齐原版 `clearExploreKindsCache()`：发现页「刷新」、书源编辑保存后
+  /// 都要走这里，否则落盘缓存会让「刷新」看起来没反应。
+  ///
+  /// [exploreUrls] 传**变更前后**的规则；不传则用当前库里那条。
+  void clearExploreCache(
+    String bookSourceUrl, [
+    Iterable<String?>? exploreUrls,
+  ]) {
+    final urls = exploreUrls ??
+        <String?>[_daos.bookSource.getBookSource(bookSourceUrl)?.exploreUrl];
+    for (final url in urls) {
+      if (url == null) continue;
+      final key = ExploreKindCache.keyOf(bookSourceUrl, url.trim());
+      _exploreMemo.remove(key);
+      _exploreCache.clear(key);
+    }
+  }
+
+  /// 按 sourceID 清发现分类缓存（`Source.ClearExploreCache` 的入口）。
+  void clearExploreCacheOf(int sourceId) =>
+      clearExploreCache(_requireSource(sourceId).bookSourceUrl);
+
+  /// 把 `exploreUrl` 的解析结果切成分组列表。
+  ///
+  /// 抽出来是为了让「读缓存」与「现解析」走同一段逻辑：缓存里存的是 JS
+  /// 输出的**原文**，格式与静态规则完全一致，两条路径不能有两套解析。
+  List<ExploreKindView> _parseExploreKinds(String raw) {
     if (raw.startsWith('[') || raw.startsWith('{')) {
       Object? decoded;
       try {
@@ -331,11 +494,14 @@ class SourceFetchService {
           if (item is! Map) continue;
           final title = '${item['title'] ?? item['name'] ?? ''}'.trim();
           final url = '${item['url'] ?? ''}'.trim();
-          if (url.isEmpty) continue;
+          // 原版不过滤空 url：`{"title":"排行榜","url":""}` 就是分组标题，
+          // 丢掉它等于把书源作者画好的分割线删了。只跳过整条都空的项。
+          if (title.isEmpty && url.isEmpty) continue;
           out.add(ExploreKindView(
             title: title.isEmpty ? '全部' : title,
             url: url,
             paged: item['paged'] == null ? true : _flag(item['paged']),
+            style: ExploreKindStyle.fromJson(item['style']),
           ));
         }
         return out;
@@ -346,18 +512,20 @@ class SourceFetchService {
     // 真实书源的 exploreUrl 几乎都是这个格式，例如：
     //   冒险::/data/sort,{"method":"POST","body":"s=1&p={{page}}"}
     //   热血::/data/sort,{"method":"POST","body":"s=2&p={{page}}"}
+    // **没有 `::` 的整行是分组标题**（url 为空 → 不可点击），
+    // 与 JSON 写法里的 `"url": ""` 等价。
     final segments = raw
         .split(RegExp(r'(&&|\n)+'))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
-    if (segments.length > 1) {
+    if (segments.length > 1 || raw.contains('::')) {
       final out = <ExploreKindView>[];
       for (final seg in segments) {
         final cfg = seg.split('::');
         final title = cfg.first.trim();
         final url = cfg.length > 1 ? cfg.sublist(1).join('::').trim() : '';
-        if (url.isEmpty) continue;
+        if (title.isEmpty && url.isEmpty) continue;
         out.add(ExploreKindView(
           title: title.isEmpty ? '全部' : title,
           url: url,
@@ -383,10 +551,12 @@ class SourceFetchService {
     var target = url.trim();
     if (target.isEmpty) {
       final kinds = await exploreKinds(sourceId);
-      if (kinds.isEmpty) {
+      // 分组标题没有地址，回落时要跳过它们，否则会拿空 URL 去请求。
+      final usable = kinds.where((kind) => !kind.isGroup);
+      if (usable.isEmpty) {
         throw const LegadoException(ErrorCode.invalid, '书源没有配置发现分类');
       }
-      target = kinds.first.url;
+      target = usable.first.url;
     }
     return _searchByUrl(source, target, '', page < 1 ? 1 : page, useExploreRule: true);
   }
@@ -473,6 +643,7 @@ class SourceFetchService {
     final context = _contextOf(source);
     final analyzer = UrlRuleAnalyzer(context, key: keyword, page: page);
     final analyzed = await analyzer.analyze(ruleUrl, baseUrl: source.bookSourceUrl);
+    final searchWatch = Stopwatch()..start();
     var response = await _request(
       analyzed,
       extraHeaders: _sourceHeaders(source),
@@ -481,6 +652,15 @@ class SourceFetchService {
     // 原版 WebBook.searchBookAwait / exploreBookAwait：拿到响应先过 loginCheckJs。
     response = await _applyLoginCheckJs(source, response);
     final body = response.text();
+    searchWatch.stop();
+    _emitCapture(
+      source: source,
+      step: useExploreRule ? 'explore' : 'search',
+      label: useExploreRule ? '发现页' : '搜索页',
+      response: response,
+      body: body,
+      elapsedMs: searchWatch.elapsedMilliseconds,
+    );
     // **同一个变量表**：searchUrl / exploreUrl 里的 `@put:{k:v}`（比如先请求
     // 一次拿 token）写在 analysis 用的 context 里，字段规则必须能读到。
     // 原来这里另建了一个空变量表的 context，`@put` 结果全丢，表现为
@@ -733,6 +913,7 @@ class SourceFetchService {
   ]) async {
     final headers = _sourceHeaders(source);
     final client = headers.isEmpty ? _net : _net.withHeaders(headers);
+    final infoWatch = Stopwatch()..start();
     var response = await client.get(Uri.parse(bookUrl));
     // 原版 WebBook.getBookInfoAwait：详情响应也要过 loginCheckJs。
     response = await _applyLoginCheckJs(source, response);
@@ -743,6 +924,15 @@ class SourceFetchService {
       );
     }
     final body = response.text();
+    infoWatch.stop();
+    _emitCapture(
+      source: source,
+      step: 'info',
+      label: '详情页',
+      response: response,
+      body: body,
+      elapsedMs: infoWatch.elapsedMilliseconds,
+    );
     final analyze = AnalyzeRule(
       _contextOf(source,
           baseUrl: response.finalUri.toString(),
@@ -844,9 +1034,11 @@ class SourceFetchService {
     final raw = <BookChapter>[];
     final visited = <String>{};
     final pending = <String>[tocUrl];
+    var tocPage = 0;
     while (pending.isNotEmpty && visited.length < 64) {
       final pageUrl = pending.removeAt(0);
       if (pageUrl.isEmpty || !visited.add(pageUrl)) continue;
+      final tocWatch = Stopwatch()..start();
       var response = await client.get(Uri.parse(pageUrl));
       // 原版 WebBook.getChapterListAwait：目录响应也要过 loginCheckJs。
       response = await _applyLoginCheckJs(source, response);
@@ -861,6 +1053,16 @@ class SourceFetchService {
         break;
       }
       final body = response.text();
+      tocWatch.stop();
+      tocPage++;
+      _emitCapture(
+        source: source,
+        step: 'toc',
+        label: tocPage == 1 ? '目录页' : '目录页（第 $tocPage 页）',
+        response: response,
+        body: body,
+        elapsedMs: tocWatch.elapsedMilliseconds,
+      );
       final analyze = AnalyzeRule(
         _contextOf(source,
             baseUrl: response.finalUri.toString(),
@@ -1409,6 +1611,150 @@ class SourceFetchService {
     return null;
   }
 
+  /// 书源是否配置了图片解密规则（下载管线据此决定要不要读回字节后处理）。
+  bool hasImageDecodeRule(String origin) {
+    final source = sourceByUrl(origin);
+    if (source == null) return false;
+    return ImageDecodeContracts.ruleOf(source) != null ||
+        ImageDecodeContracts.ruleOf(source, isCover: true) != null;
+  }
+
+  /// 按书源规则处理一张图片的字节（对齐原版 `ImageUtils.decode`）。
+  ///
+  /// 三种结果都有明确语义，调用方必须区分：
+  /// - 返回 [ImageDecodeOutcome]：字节可能被替换，也可能只带回一个变换声明；
+  /// - 返回空规则的原样 outcome：这张图不需要处理；
+  /// - 返回 `null`：规则执行失败（调用方保留原图并记日志，别让整页变破图）。
+  Future<ImageDecodeOutcome?> decodeImageBytes(
+    BookSource source,
+    String src,
+    Uint8List bytes, {
+    bool isCover = false,
+    Book? book,
+  }) async {
+    final rule = ImageDecodeContracts.ruleOf(source, isCover: isCover);
+    if (rule == null) return ImageDecodeOutcome(bytes);
+    // 静态声明不需要下载字节也就能判定，这里直接返回，省一次脚本执行。
+    final staticTransform =
+        ImageDecodeContracts.staticTransformOf(rule, url: src);
+    if (staticTransform != null) {
+      return ImageDecodeOutcome(bytes, transform: staticTransform);
+    }
+    final script = _stripJsWrapper(rule);
+    if (script.isEmpty) return ImageDecodeOutcome(bytes);
+    try {
+      // 与普通规则同一套上下文：书源变量、jsLib、cookie/cache 都可见，
+      // 原版 `evalJS` 里能用的东西这里才能用。
+      final context = _contextOf(
+        source,
+        baseUrl: src,
+        // 原版 ImageUtils.decode 会 `put("src", src)`：解密脚本常按地址判断
+        // 这一张要不要处理，少了它规则只能拿到空串。
+        extra: <String, Object?>{
+          'src': src,
+          if (book != null)
+            'book': <String, Object?>{
+              'name': book.name,
+              'author': book.author,
+              'bookUrl': book.bookUrl,
+              'origin': book.origin,
+            },
+        },
+      );
+      final value = await context.evalJs(script, bytes);
+      return ImageDecodeContracts.outcomeOf(value, bytes, url: src);
+    } on Object catch (e) {
+      _log.warning('图片解密失败 ${_redactUrl(src)}: $e');
+      return null;
+    }
+  }
+
+  /// 探测单张图需要什么像素变换（不下载、不改字节）。
+  ///
+  /// `Reader.GetContent` 用它给 UI 生成 `imagePlans`：同章里明文图与加密图
+  /// 混排时（例如只有部分地址带标记），只能逐图问规则。实测单次求值
+  /// 约 0.7ms，一话两百张也就一百多毫秒，比让 App 猜站点特征可靠得多。
+  ///
+  /// 字节解密型规则在空输入上通常返回空数组或抛错，两种都落到 `null`，
+  /// 不会把「需要字节解密」误判成「需要像素变换」。
+  Future<ImageTransform?> probeImageTransform(
+    BookSource source,
+    String src, {
+    bool isCover = false,
+  }) async {
+    final rule = ImageDecodeContracts.ruleOf(source, isCover: isCover);
+    if (rule == null) return null;
+    final staticTransform =
+        ImageDecodeContracts.staticTransformOf(rule, url: src);
+    if (staticTransform != null) return staticTransform;
+    final script = _stripJsWrapper(rule);
+    if (script.isEmpty) return null;
+    final empty = Uint8List(0);
+    try {
+      final context = _contextOf(
+        source,
+        baseUrl: src,
+        extra: <String, Object?>{'src': src},
+      );
+      final value = await context.evalJs(script, empty);
+      return ImageDecodeContracts.outcomeOf(value, empty, url: src)?.transform;
+    } on Object catch (e) {
+      _log.finest('图片变换探测失败 ${_redactUrl(src)}: $e');
+      return null;
+    }
+  }
+
+  /// 日志里只留「主机 + 路径长度」：图片地址常带签名，原文会泄露凭证。
+  static String _redactUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return '<invalid url>';
+    return '${uri.host}${uri.path}'.length > 80
+        ? '${uri.host}/…(${uri.path.length} chars)'
+        : '${uri.host}${uri.path}';
+  }
+
+  // ---- 调试（书源调试页用，不写库） -----------------------------------
+
+  /// 拉详情页但不入库，返回解析出的元信息与目录地址。
+  ///
+  /// 调试链路不能复用 [upsertBook]：那条路会把书写进书架，调一次多一本书。
+  Future<Map<String, Object?>> debugInfo(
+    BookSource source,
+    String bookUrl, {
+    Map<String, String> variables = const {},
+  }) async {
+    final (meta, tocUrl) = await _fetchInfo(
+      _contextOf(source, variables: variables),
+      source,
+      bookUrl,
+      '',
+      '',
+    );
+    return <String, Object?>{
+      'name': meta.name,
+      'author': meta.author,
+      'intro': meta.intro,
+      'kind': meta.kind,
+      'cover': meta.cover,
+      'lastChapter': meta.lastChapter,
+      'tocUrl': tocUrl,
+    };
+  }
+
+  /// 拉目录但不入库。
+  Future<List<BookChapter>> debugToc(
+    BookSource source,
+    String tocUrl,
+    String bookUrl, {
+    Map<String, String> variables = const {},
+  }) =>
+      _fetchToc(
+        _contextOf(source, variables: variables),
+        source,
+        tocUrl,
+        bookUrl,
+      );
+
   /// 抓网络书正文（含 `ruleContent.nextContentUrl` 多页翻页）。
   ///
   /// 返回正文 HTML、图片直链列表与 `ruleContent.title` 解出的标题
@@ -1452,6 +1798,7 @@ class SourceFetchService {
     ///
     /// 走 [UrlRuleAnalyzer] + [_request] 而不是裸 GET，让下一页链接里的
     /// `url,{"method":"POST","body":"..."}` 写法真正生效（对齐原版 AnalyzeUrl）。
+    var contentPage = 0;
     Future<({
       String content,
       List<String> images,
@@ -1463,8 +1810,12 @@ class SourceFetchService {
         _contextOf(source, baseUrl: baseForFetch),
       );
       final analyzed = await analyzer.analyze(fetchUrl, baseUrl: baseForFetch);
-      var response =
-          await _request(analyzed, extraHeaders: headers, source: source);
+      final contentWatch = Stopwatch()..start();
+      var response = await _requestContent(
+        analyzed,
+        extraHeaders: headers,
+        source: source,
+      );
       // 原版 WebBook.getContentAwait：正文响应也要过 loginCheckJs。
       response = await _applyLoginCheckJs(source, response);
       if (!response.isSuccess) {
@@ -1474,6 +1825,16 @@ class SourceFetchService {
         );
       }
       final body = response.text();
+      contentWatch.stop();
+      contentPage++;
+      _emitCapture(
+        source: source,
+        step: 'content',
+        label: contentPage == 1 ? '正文页' : '正文页（第 $contentPage 页）',
+        response: response,
+        body: body,
+        elapsedMs: contentWatch.elapsedMilliseconds,
+      );
       // 用响应后的最终地址作 base：重定向站点里相对图片/相对下一页链接才拼得对。
       final redirectUrl = response.finalUri.toString();
       final analyze = AnalyzeRule(
@@ -1725,32 +2086,47 @@ class SourceFetchService {
       );
 
   /// 脚本里的 `cache` 全局对象（对齐 Kotlin `CacheManager` 的常用方法）。
+  ///
+  /// 原版 `CacheManager.put` 是**落盘**的（`caches` 表 + 内存 LRU），书源拿它
+  /// 跨请求、跨会话保存动态 token / 分页游标 / 首次解析出的接口地址。
+  /// 之前这里只用进程内 Map，重启后全部丢失，表现为「第一次能用、重启就 0 条」。
+  ///
+  /// `saveTime` 单位是**秒**（原版注释同）；0 / 不传 = 永不过期。
+  /// 过期判断在读取侧做，与书源无关的过期行由 store 模块启动时清掉。
   Object _cacheObject() => JsHostObject(
         label: 'cache',
         methods: {
           'put': (args) {
             if (args.isEmpty) return null;
-            _jsCache['${args[0]}'] = args.length > 1 ? args[1] : null;
+            final key = '${args[0]}';
+            final value = args.length > 1 ? args[1] : null;
+            final saveTime = args.length > 2 ? (int.tryParse('${args[2]}') ?? 0) : 0;
+            final deadline = saveTime > 0
+                ? DateTime.now().millisecondsSinceEpoch + saveTime * 1000
+                : 0;
+            _daos.cache.put(key, value == null ? '' : '$value', deadline: deadline);
             return null;
           },
-          'get': (args) {
-            if (args.isEmpty) return null;
-            final v = _jsCache['${args[0]}'];
-            return v?.toString();
-          },
-          'getInt': (args) => int.tryParse('${_jsCacheValue(args)}'),
-          'getLong': (args) => int.tryParse('${_jsCacheValue(args)}'),
-          'getDouble': (args) => double.tryParse('${_jsCacheValue(args)}'),
+          'get': (args) => _cacheGet(args),
+          'getInt': (args) => int.tryParse(_cacheGet(args) ?? ''),
+          'getLong': (args) => int.tryParse(_cacheGet(args) ?? ''),
+          'getDouble': (args) => double.tryParse(_cacheGet(args) ?? ''),
           'delete': (args) {
             if (args.isEmpty) return null;
-            _jsCache.remove('${args[0]}');
+            _daos.cache.delete('${args[0]}');
             return null;
           },
         },
       );
 
-  Object? _jsCacheValue(List<Object?> args) =>
-      args.isEmpty ? null : _jsCache['${args[0]}'];
+  /// 读 `cache`，过期的按未命中处理（原版 `CacheManager.get` 的 deadline 判断）。
+  String? _cacheGet(List<Object?> args) {
+    if (args.isEmpty) return null;
+    return _daos.cache.getValid(
+      '${args[0]}',
+      DateTime.now().millisecondsSinceEpoch,
+    );
+  }
 
   /// JS 里传进来的 `{k: v}`（Map 或 JSON 文本）转请求头。
   Map<String, String> _headersOf(Object? raw) {
@@ -1949,9 +2325,198 @@ class SourceFetchService {
         }
         return code.trim();
       },
+      // `java.put/get` 变量持久化（对齐原版 BaseSource.put → CacheManager
+      // 的 `v_<sourceKey>_<name>`）。登录脚本用 `java.put('token', ...)` 写，
+      // 后续任意请求的 header/规则用 `java.get('token')` 读——这是原版
+      // localStorage Bearer token 站点的标准取 token 链路。
+      // 键前缀与 CacheDao.deleteSourceVariables 的 `v_` 清理保持一致。
+      onPutVariable: (key, value) {
+        final cacheKey = 'v_${source.bookSourceUrl}_$key';
+        if (value == null) {
+          _daos.cache.delete(cacheKey);
+        } else {
+          _daos.cache.put(cacheKey, '$value');
+        }
+      },
+      onGetVariable: (key) => _daos.cache.get('v_${source.bookSourceUrl}_$key')?.value,
+      // `java.cacheFile` 族：公开书源用 `eval(String(java.cacheFile("https://.../*.js")))`
+      // 拉远程脚本执行，原版把下载结果**落盘**并按 saveTime 过期。
+      extraMethods: _javaFileMethods(fetchRaw: fetchRaw),
       variables: vars,
       props: source.toJson(),
     );
+  }
+
+  /// 脚本可访问的缓存根（`<home>/cache/js`）；宿主没给数据目录时为 null。
+  String? get _jsCacheRoot =>
+      _homeDir.isEmpty ? null : p.join(_homeDir, 'cache', 'js');
+
+  /// 原版 `MD5Utils.md5Encode16`：取 32 位 md5 的中间 16 位。
+  static String _md5Encode16(String text) =>
+      md5.convert(utf8.encode(text)).toString().substring(8, 24);
+
+  /// 从 URL 后缀推文件类型，推不出就用 `bin`。
+  ///
+  /// 原版走 `UrlUtil.getSuffix(url)`；这里只认「最后一段里 1~8 位字母数字」，
+  /// 免得把 `?v=1` / `#x` 这类尾巴当扩展名拼进文件名。
+  static String _fileExtOf(String url) {
+    final path = Uri.tryParse(url)?.path ?? url;
+    final name = path.split('/').last;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return 'bin';
+    final ext = name.substring(dot + 1).toLowerCase();
+    return RegExp(r'^[a-z0-9]{1,8}$').hasMatch(ext) ? ext : 'bin';
+  }
+
+  /// 相对路径 → 缓存目录下的文件，越界（`../`）一律拒绝。
+  File? _resolveUnderCache(String rel) {
+    final home = _homeDir;
+    if (home.isEmpty) return null;
+    var r = rel.trim().replaceAll('\\', '/');
+    while (r.startsWith('/')) {
+      r = r.substring(1);
+    }
+    if (r.isEmpty) return null;
+    final root = p.normalize(p.absolute(home));
+    final full = p.normalize(p.join(root, r));
+    if (!p.isWithin(root, full)) return null;
+    return File(full);
+  }
+
+  /// `java` 的文件族方法（对齐 Kotlin `JsExtensions`）。
+  ///
+  /// 公开书源的典型写法是
+  /// `eval(String(java.cacheFile("https://.../search.js")))`：脚本里带着站点
+  /// 最新的接口签名算法，几 MB 大小，**每次搜索都重下显然不行**——
+  /// 原版用 `CacheManager` 把「URL → 本地相对路径」记下来，文件在就直接读盘。
+  ///
+  /// 落盘位置 `<home>/cache/js/<md5_16(url)>.<ext>`，与章节图片缓存同属
+  /// `cache/` 树，清缓存时一起清掉。记录键沿用原版做法（md5_16 就是键，
+  /// 不加前缀）：书源作者偶尔会自己用 `cache.get(md5Encode16(url))` 探测。
+  Map<String, Object? Function(List<Object?>)> _javaFileMethods({
+    required Future<HttpResponse?> Function(String rawUrl) fetchRaw,
+  }) {
+    final root = _jsCacheRoot;
+
+    Never noRoot() => throw const LegadoException(
+          ErrorCode.unsupported,
+          '当前宿主没有数据目录，无法使用 java.cacheFile / java.downloadFile',
+        );
+
+    String argUrl(List<Object?> args) =>
+        args.isEmpty ? '' : '${args[0]}'.trim();
+
+    Future<String> download(String url) async {
+      if (root == null) noRoot();
+      if (url.isEmpty) {
+        throw const LegadoException(ErrorCode.invalid, 'java.downloadFile 缺少 URL');
+      }
+      final response = await fetchRaw(url);
+      if (response == null || !response.isSuccess) {
+        throw LegadoException(
+          ErrorCode.netTimeout,
+          'java.downloadFile 下载失败: $url'
+          '${response == null ? '' : ' (HTTP ${response.statusCode})'}',
+        );
+      }
+      final target = File(p.join(root, '${_md5Encode16(url)}.${_fileExtOf(url)}'));
+      target.parent.createSync(recursive: true);
+      target.writeAsBytesSync(response.bodyBytes, flush: true);
+      return p.join('cache', 'js', p.basename(target.path));
+    }
+
+    String readText(String rel, String? charset) {
+      final file = _resolveUnderCache(rel);
+      if (file == null || !file.existsSync()) return '';
+      return decode(file.readAsBytesSync(), declaredCharset: charset);
+    }
+
+    return {
+      'downloadFile': (args) => download(argUrl(args)),
+      'cacheFile': (args) async {
+        final url = argUrl(args);
+        if (url.isEmpty) {
+          throw const LegadoException(ErrorCode.invalid, 'java.cacheFile 缺少 URL');
+        }
+        final saveTime = args.length > 1 ? (int.tryParse('${args[1]}') ?? 0) : 0;
+        final key = _md5Encode16(url);
+        final recorded = _daos.cache.getValid(
+          key,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+        if (recorded != null) {
+          final file = _resolveUnderCache(recorded);
+          if (file != null && file.existsSync()) {
+            return readText(recorded, null);
+          }
+        }
+        final saved = await download(url);
+        _daos.cache.put(
+          key,
+          saved,
+          deadline: saveTime > 0
+              ? DateTime.now().millisecondsSinceEpoch + saveTime * 1000
+              : 0,
+        );
+        return readText(saved, null);
+      },
+      // 原版返回 `java.io.File`，书源写 `.exists()` / `.length()` / `.path`。
+      'getFile': (args) {
+        final rel = args.isEmpty ? '' : '${args[0]}';
+        final file = _resolveUnderCache(rel);
+        if (file == null) {
+          throw LegadoException(ErrorCode.invalid, 'java.getFile 非法路径: $rel');
+        }
+        return JsHostObject(
+          label: 'File',
+          props: {
+            'path': file.path,
+            'name': p.basename(file.path),
+          },
+          methods: {
+            'exists': (_) => file.existsSync(),
+            'isFile': (_) =>
+                file.existsSync() && !FileSystemEntity.isDirectorySync(file.path),
+            'isDirectory': (_) => FileSystemEntity.isDirectorySync(file.path),
+            'length': (_) => file.existsSync() ? file.lengthSync() : 0,
+            'delete': (_) {
+              if (file.existsSync()) file.deleteSync();
+              return null;
+            },
+            'toString': (_) => file.path,
+          },
+        );
+      },
+      'readFile': (args) {
+        final file = _resolveUnderCache(args.isEmpty ? '' : '${args[0]}');
+        if (file == null || !file.existsSync()) return null;
+        return file.readAsBytesSync();
+      },
+      'readTxtFile': (args) => readText(
+        args.isEmpty ? '' : '${args[0]}',
+        args.length > 1 ? '${args[1]}' : null,
+      ),
+      'deleteFile': (args) {
+        final file = _resolveUnderCache(args.isEmpty ? '' : '${args[0]}');
+        if (file == null || !file.existsSync()) return false;
+        file.deleteSync();
+        return true;
+      },
+      /// `importScript`：http 走下载缓存，否则按本地相对路径读（原版同名扩展）。
+      'importScript': (args) async {
+        final path = args.isEmpty ? '' : '${args[0]}'.trim();
+        if (path.isEmpty) {
+          throw const LegadoException(ErrorCode.invalid, 'java.importScript 缺少路径');
+        }
+        final text = path.startsWith('http')
+            ? readText(await download(path), null)
+            : readText(path, null);
+        if (text.trim().isEmpty) {
+          throw LegadoException(ErrorCode.invalid, 'java.importScript 内容为空: $path');
+        }
+        return text;
+      },
+    };
   }
 
   /// 书源自带的请求头（`header` 字段是 JSON 字符串）。
@@ -2081,11 +2646,102 @@ class SourceFetchService {
     return null;
   }
 
+  /// 求值 `header` 字段的动态规则（`@js:` / `<js>`），对齐原版
+  /// `BaseSource.getHeaderMap`：header 字段可以是脚本，每次请求前重新求值，
+  /// 典型用法是 `java.get('token')` 拼出 `Authorization: Bearer xxx`。
+  ///
+  /// 静态 JSON 头仍由 [_sourceHeaders] 处理；这里只返回动态脚本产出的 map，
+  /// 由 [_request] 以最低优先级合入（粘贴的请求头优先级更高）。
+  ///
+  /// 递归防护不靠共享布尔标志（并发请求会互相干扰），而是给 header 求值
+  /// 一个**只含变量读与纯计算、没有网络回调**的 java 宿主：即使书源在 header
+  /// 里写 `java.ajax(...)` 也只是抛错，不会重新进 [_request] 形成套娃。
+  Future<Map<String, String>> _dynamicHeaders(BookSource source) async {
+    final raw = source.header?.trim() ?? '';
+    if (raw.isEmpty) return const {};
+    final lower = raw.toLowerCase();
+    if (!lower.startsWith('@js:') && !lower.startsWith('<js>')) return const {};
+    String code;
+    if (lower.startsWith('@js:')) {
+      code = raw.substring(4).trim();
+    } else {
+      final close = RegExp(r'</js>\s*$', caseSensitive: false).firstMatch(raw);
+      code = raw.substring(4, close?.start ?? raw.length).trim();
+    }
+    if (code.isEmpty) return const {};
+    try {
+      final headerJava = createJavaObject(
+        onGetVariable: (key) =>
+            _daos.cache.get('v_${source.bookSourceUrl}_$key')?.value,
+      );
+      final context = SimpleRuleContext(
+        js: _js,
+        baseUrl: source.bookSourceUrl,
+        source: source.toJson(),
+        jsLib: source.jsLib ?? '',
+        javaHost: headerJava,
+      );
+      final value = await context.evalJs(code, null);
+      final text = (value?.toString() ?? '').trim();
+      if (text.isEmpty) return const {};
+      final decoded = jsonDecode(_looseJson(text));
+      if (decoded is! Map) return const {};
+      return {for (final e in decoded.entries) '${e.key}': '${e.value}'};
+    } on Object catch (e) {
+      _log.warning('header 动态规则执行失败: $e');
+      return const {};
+    }
+  }
+
+  /// 正文页请求：**允许失败后重试**。
+  ///
+  /// 正文页与列表/详情不同——它每章取一次，且很多站点（Cloudflare 后面的）
+  /// 对同一凭证的请求会**概率性**下发挑战或 1 字节 5xx：实测同一 cookie 连续
+  /// 10 次请求正文，约 8 次 200、2 次 `cf-mitigated: challenge`，个别站点还会
+  /// 回 `HTTP 500` + 1 字节空响应。这类失败与规则无关，直接抛给用户就成了
+  /// 「获取正文失败」。
+  ///
+  /// 所以这里最多再试两轮：
+  /// - 第一轮保留 `promptOnChallenge=true`，让宿主能弹浏览器验证；
+  /// - 后续轮 `promptOnChallenge=false`，避免「弹窗→重抓→再弹窗」的死循环。
+  Future<HttpResponse> _requestContent(
+    AnalyzedUrl analyzed, {
+    required Map<String, String> extraHeaders,
+    required BookSource source,
+  }) async {
+    const attempts = 3;
+    for (var i = 0; i < attempts; i++) {
+      try {
+        final response = await _request(
+          analyzed,
+          extraHeaders: extraHeaders,
+          source: source,
+          promptOnChallenge: i == 0,
+        );
+        // 5xx 多为站点侧临时拦截（本站在反爬生效时会回 1 字节 500），
+        // 隔一会儿再要一次往往就正常；4xx 不在重试范围（404 重试无意义）。
+        if (response.statusCode >= 500 && i + 1 < attempts) {
+          _log.info('正文页 HTTP ${response.statusCode}，第 ${i + 1} 次重试');
+          await Future<void>.delayed(Duration(milliseconds: 600 + 400 * i));
+          continue;
+        }
+        return response;
+      } on CloudflareChallengeException catch (e) {
+        if (i + 1 >= attempts) rethrow;
+        _log.info('正文页被反爬验证拦截，第 ${i + 1} 次重试：'
+            '${sanitizeUri(e.uri)}');
+        await Future<void>.delayed(Duration(milliseconds: 800 + 700 * i));
+      }
+    }
+    throw StateError('unreachable'); // attempts >= 1 时循环必有出口
+  }
+
   /// 发请求。
   ///
-  /// [extraHeaders] 是书源自带的请求头（`header` 字段）。它必须在 URL 规则里
-  /// 声明的头之后、但优先级更低：书源作者在 `header` 里写的 UA/Referer 是全局
-  /// 默认值，具体某条规则写的 `headers` 才应该覆盖它。
+  /// [extraHeaders] 是书源自带的请求头（`header` 字段的静态 JSON 部分，
+  /// 由调用方经 [_sourceHeaders] 传入）。它必须在 URL 规则里声明的头之后、
+  /// 但优先级更低：书源作者在 `header` 里写的 UA/Referer 是全局默认值，
+  /// 具体某条规则写的 `headers` 才应该覆盖它。
   Future<HttpResponse> _request(
     AnalyzedUrl analyzed, {
     Map<String, String> extraHeaders = const {},
@@ -2098,7 +2754,10 @@ class SourceFetchService {
     if (uri == null) {
       throw LegadoException(ErrorCode.invalid, '非法请求地址: ${analyzed.url}');
     }
-    final headers = <String, String>{...extraHeaders, ...analyzed.headers};
+    // 动态 header（@js:/<js>）每次请求前重新求值，使 java.get('token') 能
+    // 读到登录脚本刚写入的 Bearer token；优先级低于显式传入的头。
+    final dynamicHeaders = source == null ? const <String, String>{} : await _dynamicHeaders(source);
+    final headers = <String, String>{...dynamicHeaders, ...extraHeaders, ...analyzed.headers};
     final client = headers.isEmpty ? _net : _net.withHeaders(headers);
     // WebView 规则（`{"webView":true}` / `webJs`）：桌面与移动端都没有
     // 可编程的渲染环境，只能用普通 HTTP 顶上。打一条日志，免得书源作者
@@ -2197,7 +2856,8 @@ class SourceFetchService {
     final cookie = result.cookie?.trim() ?? '';
     final finalUri = result.finalUrl ?? uri;
     if (cookie.isNotEmpty) {
-      _net.cookies.importCookieHeader(finalUri, cookie);
+      // cf_clearance 带 Path=/，浏览器停在哪一页都要整站生效。
+      _net.cookies.importCookieHeader(finalUri, cookie, path: '/');
     }
     final ua = result.userAgent?.trim() ?? '';
     if (ua.isNotEmpty) {
@@ -2274,7 +2934,8 @@ class SourceFetchService {
       throw LegadoException(ErrorCode.invalid, '非法的验证地址: $url');
     }
     if (cookie.trim().isNotEmpty) {
-      _net.cookies.importCookieHeader(uri, cookie);
+      // 验证页每加载一页就回填；cf_clearance 必须整站可用，不能按当前页 path 收窄。
+      _net.cookies.importCookieHeader(uri, cookie, path: '/');
     }
     if (userAgent.trim().isNotEmpty) {
       _net.guard.state.setUserAgent(uri.host, userAgent);

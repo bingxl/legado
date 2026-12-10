@@ -32,6 +32,13 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# VS 2026 / MSVC 14.51 把 <experimental/coroutine> 的弃用从警告升级为**硬错误**
+# （C2338 / STL1011）。flutter_inappwebview_windows 依赖的 cppwinrt 在 /await
+# 模式下会 include 这个头，导致插件编译直接失败。MSVC 官方给的开关就是下面这个
+# 宏；它只抑制该弃用诊断，不影响其它告警。插件源码在 pub cache 里不能改，
+# 只能在应用侧统一注入。等 inappwebview 换掉 cppwinrt 后可移除。
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by

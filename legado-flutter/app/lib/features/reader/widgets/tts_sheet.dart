@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../reader_controller.dart';
 import '../../settings/settings_store.dart';
+import '../read_aloud_manager.dart';
 import '../tts_player.dart';
 
 /// 朗读面板。
@@ -42,60 +43,50 @@ class _TtsSheet extends StatefulWidget {
   State<_TtsSheet> createState() => _TtsSheetState();
 }
 
-class _TtsSheetState extends State<_TtsSheet> with WidgetsBindingObserver {
+class _TtsSheetState extends State<_TtsSheet> {
   late final double _initialSpeed = _readDouble(_keySpeed, 1.0);
   late final double _initialPitch = _readDouble(_keyPitch, 1.0);
-  late final TtsPlayer _player = TtsPlayer(
-    onFinished: _handleFinished,
-    speed: _initialSpeed,
-    pitch: _initialPitch,
-  );
+  final ReadAloudManager _manager = ReadAloudManager.instance;
+
+  /// 播放器由全局会话持有：面板关闭、切阅读页都不该让它 dispose。
+  TtsPlayer get _player => _manager.player;
+
   final ScrollController _scroll = ScrollController();
 
   List<Map<String, dynamic>> _segments = const [];
   bool _loading = true;
   Object? _error;
 
-  /// 一页读完自动翻下一页。
-  bool _autoPage = _readBool(_keyAutoPage, true);
-
-  /// 防止 onFinished → 翻页 → load → play 期间用户又点了一次播放。
-  bool _advancing = false;
-
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    _manager.attach(widget.controller);
     _player.addListener(_onPlayerChanged);
-    unawaited(_loadSegments(autoPlay: false));
+    unawaited(_player.setSpeed(_initialSpeed));
+    unawaited(_player.setPitch(_initialPitch));
+    if (_manager.hasSession && _player.segments.isNotEmpty) {
+      _segments = _player.segments;
+      _loading = false;
+    } else {
+      unawaited(_loadSegments(autoPlay: false));
+    }
     // 打开面板就开始探测引擎：等用户点播放才发现「没装中文语音」已经太晚。
     unawaited(_player.init());
   }
 
-  /// 退到后台就停止朗读。
-  ///
-  /// 系统 TTS 的音频不跟随应用生命周期：不主动停，锁屏后它还会一直念下去，
-  /// 而用户手里没有任何控件能关掉（原版靠前台服务 + 通知栏解决，这里还没做）。
-  /// 宁可不支持后台朗读，也不能出现「停不下来」的幽灵播报。
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-      if (_player.playing) unawaited(_player.stop());
-    }
-  }
-
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    // 只解除订阅，不 dispose 播放器——朗读要跨面板继续。
     _player.removeListener(_onPlayerChanged);
-    _player.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   void _onPlayerChanged() {
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      _segments = _player.segments;
+    });
     _scrollToCurrent();
   }
 
@@ -122,42 +113,18 @@ class _TtsSheetState extends State<_TtsSheet> with WidgetsBindingObserver {
       _error = null;
     });
     try {
-      final segments = await widget.controller.segmentCurrentPage();
+      await _manager.loadCurrentPage(autoPlay: autoPlay);
       if (!mounted) return;
       setState(() {
-        _segments = segments;
+        _segments = _player.segments;
         _loading = false;
       });
-      _player.load(segments);
-      if (autoPlay && segments.isNotEmpty) await _player.play();
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e;
         _loading = false;
       });
-    }
-  }
-
-  /// 一页读完：自动翻页并续读；位置没变说明已经是全书最后一页。
-  Future<void> _handleFinished() async {
-    if (!_autoPage || _advancing) return;
-    _advancing = true;
-    try {
-      final beforeChapter = widget.controller.chapterIndex;
-      final beforePage = widget.controller.pageIndex;
-      await widget.controller.turnPage(1);
-      if (!mounted) return;
-      final moved =
-          widget.controller.chapterIndex != beforeChapter ||
-          widget.controller.pageIndex != beforePage;
-      if (!moved) {
-        _toast('已经是最后一页了');
-        return;
-      }
-      await _loadSegments(autoPlay: true);
-    } finally {
-      _advancing = false;
     }
   }
 
@@ -191,7 +158,7 @@ class _TtsSheetState extends State<_TtsSheet> with WidgetsBindingObserver {
   }
 
   void _setAutoPage(bool value) {
-    setState(() => _autoPage = value);
+    setState(() => _manager.setAutoPage(value));
     _persist(_keyAutoPage, value ? 'true' : 'false');
   }
 
@@ -242,12 +209,6 @@ class _TtsSheetState extends State<_TtsSheet> with WidgetsBindingObserver {
     final raw = SettingsStore.instance.values[key];
     final value = double.tryParse(raw ?? '');
     return value ?? fallback;
-  }
-
-  static bool _readBool(String key, bool fallback) {
-    final raw = SettingsStore.instance.values[key];
-    if (raw == null) return fallback;
-    return raw == 'true';
   }
 
   @override
@@ -516,7 +477,7 @@ class _TtsSheetState extends State<_TtsSheet> with WidgetsBindingObserver {
           ),
           Row(
             children: [
-              Switch(value: _autoPage, onChanged: _setAutoPage),
+              Switch(value: _manager.autoPage, onChanged: _setAutoPage),
               const SizedBox(width: 4),
               const Text('读完整页自动翻页', style: TextStyle(fontSize: 12)),
             ],

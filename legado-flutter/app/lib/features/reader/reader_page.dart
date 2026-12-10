@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:legado_core/legado_core.dart' show ImageTransform;
 
 import '../../core/bridge/legado_client.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/cached_reader_image.dart';
 import '../tools/tools_api.dart';
 import 'progress.dart';
+import 'read_aloud_manager.dart';
 import 'reader_controller.dart';
 import 'reader_prefs.dart';
 import 'reader_style.dart';
@@ -86,22 +88,38 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _controller = ReaderController(
+    // 后台朗读中重新进入同一本书：接管还在跑的那个控制器，
+    // 章节、页码、已算好的分页与朗读队列都不丢（原版是靠常驻的
+    // ReadBook + 服务持有状态，Flutter 版用控制器交接实现同一效果）。
+    final manager = ReadAloudManager.instance;
+    final adopted = manager.takeDetached(widget.bookId);
+    _controller = adopted ?? ReaderController(
       bookId: widget.bookId,
       initialChapter: widget.initialChapter,
       initialChapterPos: widget.initialChapterPos,
       // 首次进入时按 core 里存的偏好排版；之后菜单里的调整会写回 core。
       style: ReaderPrefs.style,
       initialBookName: widget.bookName,
-    )..addListener(_onControllerChanged);
-    _controller.load();
+    );
+    _controller.addListener(_onControllerChanged);
+    if (adopted == null) {
+      _controller.load();
+    } else if (widget.initialChapter >= 0 &&
+        widget.initialChapter != adopted.chapterIndex) {
+      // 路由明确指定了别的章节（书签/阅读记录跳转）：沿用同一个控制器，
+      // 只是切章；不新建实例，否则同一本书会同时有两条进度在写。
+      _controller.openChapter(widget.initialChapter);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
-    _controller.dispose();
+    // 会话仍在时把控制器交给朗读管理器，由它在后台继续翻页；
+    // 只有交接失败（没有会话）时页面才真正销毁控制器。
+    final handedOff = ReadAloudManager.instance.detach(_controller);
+    if (!handedOff) _controller.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -129,6 +147,11 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
 
   void _turn(int dir) {
     if (_menu) _setMenu(false);
+    if (_controller.isManga) {
+      // 漫画章是纵向长图列表，没有「页」，左右键按一屏滚。
+      _mangaKey.currentState?.scrollByPage(dir);
+      return;
+    }
     if (_controller.style.pageTurn == PageTurnMode.scroll) {
       _scrollKey.currentState?.scrollByPage(dir);
       return;
@@ -141,17 +164,45 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     }
   }
 
+  /// 上下键：滚动正文（分页模式没有可滚动内容，退化成翻页）。
+  ///
+  /// 分页模式里一页正好一屏，本来就没有「滚动」这回事；这时把上下键也接到
+  /// 翻页上，用户按下去至少有反应，不会以为键盘失灵。
+  void _scroll(int dir) {
+    if (_menu) _setMenu(false);
+    final step = _controller.style.keyScrollStep(_controller.viewport.height);
+    if (_controller.isManga) {
+      _mangaKey.currentState?.scrollByStep(step * dir);
+      return;
+    }
+    if (_controller.style.pageTurn == PageTurnMode.scroll) {
+      _scrollKey.currentState?.scrollByStep(step * dir);
+      return;
+    }
+    _turn(dir);
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    // 按住不放要连续翻页，所以 KeyRepeatEvent 也要处理。
+    // 按住不放要连续翻页/滚动，所以 KeyRepeatEvent 也要处理。
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.escape) {
+      // 菜单开着先关菜单（与系统返回键一致）；否则交给上层，
+      // 由 AppBackHandler 当成一次「返回」（退出确认）。
       if (_menu) {
         _setMenu(false);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _scroll(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _scroll(1);
+      return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.pageUp) {
@@ -194,6 +245,9 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     // 先取出 navigator：下面要走 await（查书架、弹对话框），
     // 之后再用 context 就会被 lint 判为跨异步间隙使用。
     final navigator = Navigator.of(context);
+    // ScaffoldMessenger 挂在 MaterialApp 上，退出后由上一页的 Scaffold 接手显示，
+    // 所以这里可以在 pop 之前排队。
+    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       _controller.saveProgress(force: true);
       if (ReaderPrefs.promptAddToShelf &&
@@ -202,6 +256,17 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         final added = await _askAddToShelf();
         if (added) await ReaderPrefs.addToShelf(widget.bookId);
         if (!mounted) return;
+      }
+      final manager = ReadAloudManager.instance;
+      if (manager.hasSession && manager.player.playing) {
+        messenger
+          ?..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('朗读将在后台继续，可从通知栏或书架底部控制'),
+              duration: Duration(seconds: 3),
+            ),
+          );
       }
       navigator.pop();
     } finally {
@@ -468,6 +533,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
           return CachedReaderImage(
             url: url,
             localPath: _controller.imagePathOf(url),
+            transform: _controller.planOf(url),
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             errorBuilder: (_, _, _) => viewerImageErrorPlaceholder,
@@ -490,6 +556,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       return _MangaView(
         key: _mangaKey,
         controller: _controller,
+        menuVisible: _menu,
         onTapCenter: _toggleMenu,
         onBoundary: _showBoundaryHint,
         textColor: background.textColor,
@@ -514,6 +581,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         onImageDoubleTap: (url) =>
             _openImageViewer(_controller.inlineImages, url),
         localImagePath: _controller.imagePathOf,
+        imageTransform: _controller.planOf,
       );
     }
     return ReaderPager(
@@ -526,6 +594,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       onImageDoubleTap: (url) =>
           _openImageViewer(_controller.inlineImages, url),
       localImagePath: _controller.imagePathOf,
+      imageTransform: _controller.planOf,
     );
   }
 
@@ -570,6 +639,7 @@ class _MangaView extends StatefulWidget {
   const _MangaView({
     super.key,
     required this.controller,
+    required this.menuVisible,
     required this.onTapCenter,
     required this.onBoundary,
     required this.textColor,
@@ -577,6 +647,11 @@ class _MangaView extends StatefulWidget {
   });
 
   final ReaderController controller;
+
+  /// 菜单是否可见。滚动时只有菜单开着才需要通知进度条刷新，
+  /// 关着还 notify 会退化成「每滚过一页整页重建一次」。
+  final bool menuVisible;
+
   final VoidCallback onTapCenter;
   final ValueChanged<int>? onBoundary;
   final Color textColor;
@@ -622,6 +697,46 @@ class _MangaViewState extends State<_MangaView> {
   GlobalKey _keyOf(int index) =>
       _imageKeys.putIfAbsent(index, () => GlobalKey());
 
+  /// 键盘上下键：按像素平滑滚动正文（步长由 `ReaderStyle.keyScrollStep` 给）。
+  ///
+  /// 小步滚动不跨章，只有「已经在章末/章首还继续按」才衔接下一章——
+  /// 否则按住方向键一路滚到章末会莫名其妙换章。
+  Future<void> scrollByStep(double dy) async {
+    if (!_scroll.hasClients || dy == 0) return;
+    final max = _scroll.position.maxScrollExtent;
+    final atBoundary = dy > 0 ? _scroll.offset >= max - 1 : _scroll.offset <= 1;
+    if (atBoundary) {
+      _crossBoundary(dy > 0 ? 1 : -1);
+      return;
+    }
+    final target = (_scroll.offset + dy).clamp(0.0, max);
+    await _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// 键盘左右键：整屏滚动，滚到章末/章首再按就衔接下一章。
+  ///
+  /// 漫画没有「页」的概念，用一屏高度当一页；到底后由 [_crossBoundary]
+  /// 接管（与手指上滑到边界继续拖是同一套逻辑）。
+  Future<void> scrollByPage(int dir) async {
+    if (!_scroll.hasClients) return;
+    final max = _scroll.position.maxScrollExtent;
+    final extent = _scroll.position.viewportDimension;
+    final target = (_scroll.offset + dir * extent).clamp(0.0, max);
+    await _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted) return;
+    final atEnd = _scroll.offset >= _scroll.position.maxScrollExtent - 1;
+    final atStart = _scroll.offset <= 1;
+    if ((dir > 0 && atEnd) || (dir < 0 && atStart)) _crossBoundary(dir);
+  }
+
   /// 菜单进度条拖动后用章内图片索引定位（不跨章）。
   void scrollToImage(int index) {
     final count = widget.controller.imageCount;
@@ -644,6 +759,9 @@ class _MangaViewState extends State<_MangaView> {
             alignment: 0,
           );
         }
+        // 拖动进度条是程序跳图，必须让进度条立刻落到新位置；
+        // 滚动路径默认不 notify（见 noteImageIndex 的说明）。
+        if (mounted) widget.controller.noteImageIndex(target, notify: true);
       }),
     );
   }
@@ -657,7 +775,12 @@ class _MangaViewState extends State<_MangaView> {
     final max = _scroll.position.maxScrollExtent;
     if (max <= 0) return;
     final ratio = (_scroll.offset / max).clamp(0.0, 1.0);
-    widget.controller.noteImageIndex((ratio * (count - 1)).round());
+    // 菜单关着时进度条没人看，不 notify：否则每滑过一张图就会
+    // setState 重建整个阅读页（ListView 全部可见项跟着重建）。
+    widget.controller.noteImageIndex(
+      (ratio * (count - 1)).round(),
+      notify: widget.menuVisible,
+    );
   }
 
   @override
@@ -779,6 +902,7 @@ class _MangaViewState extends State<_MangaView> {
                 key: _keyOf(index),
                 url: url,
                 localPath: widget.controller.imagePathOf(url),
+                transform: widget.controller.planOf(url),
                 index: index,
                 textColor: textColor,
                 // 下面两个回调共用同一个入口：同一手势只会被确认一次，
@@ -805,6 +929,7 @@ class _MangaImage extends StatelessWidget {
     super.key,
     required this.url,
     this.localPath,
+    this.transform,
     required this.index,
     required this.textColor,
     this.onTap,
@@ -815,6 +940,9 @@ class _MangaImage extends StatelessWidget {
 
   /// 内核已缓存的本地图片；有它就不联网（断网也能看漫画）。
   final String? localPath;
+
+  /// 内核算好的像素变换（书源声明式解密），没有则按原图渲染。
+  final ImageTransform? transform;
   final int index;
   final Color textColor;
   final VoidCallback? onTap;
@@ -830,6 +958,7 @@ class _MangaImage extends StatelessWidget {
     final image = CachedReaderImage(
       url: url,
       localPath: localPath,
+      transform: transform,
       width: double.infinity,
       fit: BoxFit.fitWidth,
       filterQuality: FilterQuality.medium,
@@ -837,7 +966,9 @@ class _MangaImage extends StatelessWidget {
       semanticLabel: '第 ${index + 1} 页',
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded || frame != null) return child;
-        return _loading();
+        // 占位高度按屏幕估：原来固定 320 会在图片到位时从 320 涨到一屏多，
+        // 下方内容整体往上跳一下，看起来就是「滚一下就抖一下」。
+        return _loading(MediaQuery.sizeOf(context).height * 0.9);
       },
       errorBuilder: (context, error, stackTrace) =>
           _failure('第 ${index + 1} 页加载失败'),
@@ -853,10 +984,10 @@ class _MangaImage extends StatelessWidget {
     );
   }
 
-  Widget _loading() {
+  Widget _loading(double height) {
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 320),
+      height: height > 0 ? height : 320,
       alignment: Alignment.center,
       color: textColor.withValues(alpha: 0.04),
       child: SizedBox(
