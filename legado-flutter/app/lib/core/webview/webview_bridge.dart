@@ -120,25 +120,29 @@ class WebViewBridge {
     return jsBooleanValue(value);
   }
 
-  /// 读当前页 localStorage 里的若干凭证键（登录态不在 cookie 的站点用）。
+  /// 读当前页 localStorage 的**全部字符串键值**（通用能力，不认识任何站点的键名）。
   ///
-  /// 典型站点（alicesw 等）把 Bearer token 存在 `localStorage.access_token`，
-  /// 抓取靠 `Authorization` 头；WebView 登录只导 cookie 不够。这里用页面 JS
-  /// 把指定键读回来，交给内核落到书源变量表，再由 `@js:` header 拼进请求头。
+  /// 站点把登录凭证放 localStorage 的键名千差万别（`access_token`、`token`、
+  /// `jwt`、自定义名……），软件侧不得假设或硬编码其中任何一个。这里把整页
+  /// localStorage 读回，交给内核原样落到书源变量表（`v_<书源URL>_<键>`）；
+  /// 具体取哪个键、怎么拼进请求头，由书源自己的 `@js:` header 用
+  /// `java.get('键名')` 决定。新增站点无需改代码，只需改书源。
   ///
-  /// 返回「键 → 值」；读不到或脚本被拦时返回空 map，由调用方兜底。
-  static Future<Map<String, String>> localStorageTokens(
+  /// 只收字符串值：对象/数组等由站点程序自身使用，不是可直传的凭证，跳过。
+  /// 返回「键 → 值」；读不到、为空或脚本被 CSP 拦时返回空 map，由调用方兜底。
+  static Future<Map<String, String>> localStorageEntries(
     InAppWebViewController controller,
-    List<String> keys,
   ) async {
-    if (keys.isEmpty) return const {};
-    final listLiteral = jsonEncode(keys);
-    // 拼成 JSON 字符串再 JSON.parse 回来，避免键名里的引号破坏脚本。
-    final script = '(function(){'
-        'var ks=$listLiteral, o={};'
-        'for(var i=0;i<ks.length;i++){'
-        'try{var v=localStorage.getItem(ks[i]);if(v!==null)o[ks[i]]=v;}catch(e){}'
+    const script = '(function(){'
+        'var o={};'
+        'try{'
+        'for(var i=0;i<localStorage.length;i++){'
+        'var k=localStorage.key(i);'
+        'if(k===null)continue;'
+        'try{var v=localStorage.getItem(k);'
+        'if(v!==null&&typeof v==="string")o[k]=v;}catch(e){}'
         '}'
+        '}catch(e){}'
         'return JSON.stringify(o);'
         '})()';
     final raw = await _evalString(controller, script);

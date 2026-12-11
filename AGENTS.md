@@ -117,6 +117,13 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   根目录 `tmp/` 下（已在 `.gitignore` 忽略），禁止散落在仓库根目录或源码目录。
 - **主线用 Flutter + 纯 Dart 内核**：新功能只落在 `legado_core` / `legado-flutter/app`；
   Kotlin 原版已移出本分支，仅在需要核对语义时按顶部 worktree 方式查阅，不再在此新增功能。
+- **代码只做通用适配，站点/书源独有特性写进书源，不写进软件**（铁律）：App 与内核实现的是
+  "适配任意书源"的通用能力，不得为实现某一个站点而在代码里硬编码其域名、CSS 类名、字段名、
+  token 键名、接口路径等专属知识。典型反例：在 App 里写死 `localStorage` 的键
+  `['access_token','refresh_token']` —— 那只是 alicesw 的约定，换个站点键名就失效。
+  正确做法：提供可由书源表达的通用机制（如 `header` 的 `@js:` 用 `java.get('书源自己的键')`），
+  把"读哪个键 / 调哪个接口 / 匹配哪个类"交给书源规则决定；书源 JSON 放在 `sources/`，
+  站点改动只改书源、不改代码。判断标准：一段逻辑若换个书源就不成立，它就不该出现在代码里。
 - `legado_core` 禁止 import flutter（CI/测试强制）；内核与 UI 之间的调用走统一 RPC 入口。
 - Commit messages follow Commitizen conventional format。
 - 书源字段语义见 `legado-flutter/docs/书源字段表.md`（含图片解密附录）。

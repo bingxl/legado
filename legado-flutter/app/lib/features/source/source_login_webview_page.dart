@@ -66,9 +66,8 @@ class _SourceLoginWebViewPageState extends State<SourceLoginWebViewPage> {
   List<Map<String, Object?>> _fallbackJar = const [];
   String? _fallbackUa;
 
-  /// 站点把登录态放在 localStorage 而非 cookie 时的凭证（Bearer token）。
-  /// 键名对齐 alicesw 等站点：`access_token` / `refresh_token`。
-  static const _tokenKeys = ['access_token', 'refresh_token'];
+  /// 站点把登录态放在 localStorage 而非 cookie 时的凭证。
+  /// 键名由各书源自定，软件侧不假设——整页读回后由书源 `@js:` header 决定用哪个键。
   Map<String, String> _fallbackTokens = const {};
 
   // 登录页**不能**改写浏览器 UA（原版
@@ -112,7 +111,7 @@ class _SourceLoginWebViewPageState extends State<SourceLoginWebViewPage> {
         ? WebViewBridge.jarToHeader(jar)
         : (uri == null ? null : await WebViewBridge.cookies(controller, uri));
     final userAgent = await WebViewBridge.userAgent(controller);
-    final tokens = await WebViewBridge.localStorageTokens(controller, _tokenKeys);
+    final tokens = await WebViewBridge.localStorageEntries(controller);
     if (!mounted || _finishing) return;
     await _importAndClose(cookie, jar, userAgent, tokens);
   }
@@ -129,7 +128,7 @@ class _SourceLoginWebViewPageState extends State<SourceLoginWebViewPage> {
           ? WebViewBridge.jarToHeader(_fallbackJar)
           : await WebViewBridge.cookies(controller, uri);
       _fallbackUa = await WebViewBridge.userAgent(controller);
-      _fallbackTokens = await WebViewBridge.localStorageTokens(controller, _tokenKeys);
+      _fallbackTokens = await WebViewBridge.localStorageEntries(controller);
     }
     if (!mounted) return;
     setState(() {
