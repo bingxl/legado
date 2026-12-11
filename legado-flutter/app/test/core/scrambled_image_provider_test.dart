@@ -1,4 +1,3 @@
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado/core/widgets/scrambled_reader_image.dart';
 
@@ -69,13 +68,13 @@ void main() {
     );
   });
 
-  test('还原缓存与原始缓存同目录，文件名沿用旧后缀', () {
+  test('还原缓存在原始缓存同目录，带版本后缀（v1 几何错误必须失效）', () {
     final provider = ScrambledImageProvider(
       url: url,
       bands: 7,
       localPath: r'C:\cache\a.jpg',
     );
-    expect(provider.fixedPath, r'C:\cache\a.jpg.unscrambled.png');
+    expect(provider.fixedPath, r'C:\cache\a.jpg.unscrambled.v2.png');
   });
 
   test('没有本地缓存时不产生还原文件路径', () {

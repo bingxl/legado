@@ -14,7 +14,8 @@ import 'shelf_api.dart';
 /// 分组 id 是位域（2/4/8...），`order` 决定书架顶部 chip 的顺序。
 /// 这里只做界面：改名、显隐、拖拽排序、本组排序方式、是否参与目录更新、
 /// 封面与删除；真正的落库全部走 `Shelf.*`。
-Future<void> showBookGroupManageDialog(BuildContext context) => showDialog<void>(
+Future<void> showBookGroupManageDialog(BuildContext context) =>
+    showDialog<void>(
       context: context,
       builder: (_) => const _BookGroupManageDialog(),
     );
@@ -101,9 +102,7 @@ class _BookGroupManageDialogState extends State<_BookGroupManageDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除分组'),
-        content: Text(
-          '确定删除「${group['name']}」吗？组内书籍会回到未分组，书本身不会被删除。',
-        ),
+        content: Text('确定删除「${group['name']}」吗？组内书籍会回到未分组，书本身不会被删除。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -160,52 +159,35 @@ class _BookGroupManageDialogState extends State<_BookGroupManageDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('分组管理'),
-      content: SizedBox(
-        width: 460,
-        height: 420,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(child: Text(_error!, textAlign: TextAlign.center))
-                : _groups.isEmpty
-                    ? const Center(child: Text('还没有分组，点左下角新增'))
-                    : ReorderableListView.builder(
-                        itemCount: _groups.length,
-                        onReorder: _reorder,
-                        itemBuilder: (_, i) {
-                          final group = _groups[i];
-                          final sort =
-                              (group['bookSort'] as num?)?.toInt() ?? -1;
-                          return ListTile(
-                            key: ValueKey(group['id']),
-                            leading: const Icon(Icons.drag_indicator),
-                            title: Text('${group['name'] ?? ''}'),
-                            subtitle: Text(
-                              '${_sortLabels[sort] ?? '跟随全局'} · '
-                              '${group['enableRefresh'] != false ? '参与目录更新' : '跳过目录更新'}',
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Switch(
-                                  value: group['show'] != false,
-                                  onChanged: (v) => _toggleShow(group, v),
-                                ),
-                                IconButton(
-                                  tooltip: '编辑',
-                                  icon: const Icon(Icons.edit_outlined),
-                                  onPressed: () => _edit(group),
-                                ),
-                                IconButton(
-                                  tooltip: '删除',
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: () => _delete(group),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+      // 宽度不写死：手机上让 Dialog 收缩到屏幕宽度，桌面上限 460。
+      // 分组名必须给 maxLines 约束——否则窄屏里被 trailing 的开关+两个按钮
+      // 挤到每行一两个字，列表项被撑得极高，就是手机上那一大块的成因。
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 480),
+        child: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? Center(child: Text(_error!, textAlign: TextAlign.center))
+              : _groups.isEmpty
+              ? const Center(child: Text('还没有分组，点左下角新增'))
+              : ReorderableListView.builder(
+                  itemCount: _groups.length,
+                  onReorder: _reorder,
+                  itemBuilder: (_, i) {
+                    final group = _groups[i];
+                    return _GroupRow(
+                      key: ValueKey(group['id']),
+                      group: group,
+                      onToggle: (v) => _toggleShow(group, v),
+                      onEdit: () => _edit(group),
+                      onDelete: () => _delete(group),
+                    );
+                  },
+                ),
+        ),
       ),
       actions: [
         TextButton.icon(
@@ -222,15 +204,121 @@ class _BookGroupManageDialogState extends State<_BookGroupManageDialog> {
   }
 }
 
+/// 分组管理列表里的一行。
+///
+/// 布局原则（多端统一，不按屏幕尺寸分支）：
+/// * 分组名独占一行的 `Expanded`，`maxLines: 1 + ellipsis`——再长的名字也只
+///   占一行，绝不会被挤成「每行一两个字」的竖条；
+/// * 开关与编辑/删除分到两行：开关是行的主操作放在首行右侧，编辑/删除是
+///   次要操作放在副行右侧。这样横向空间再窄，也不会出现一排控件抢宽度、
+///   把标题压成一条缝的情况；
+/// * 拖拽手柄固定宽度，剩余宽度全部交给文本区弹性伸缩，桌面端自然变宽，
+///   手机端收缩后仍有足够空间显示完整名字。
+class _GroupRow extends StatelessWidget {
+  const _GroupRow({
+    super.key,
+    required this.group,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Map<String, dynamic> group;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final sort = (group['bookSort'] as num?)?.toInt() ?? -1;
+    final name = '${group['name'] ?? ''}';
+    final info =
+        '${_sortLabels[sort] ?? '跟随全局'} · '
+        '${group['enableRefresh'] != false ? '参与目录更新' : '跳过目录更新'}';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const SizedBox(
+            width: 32,
+            child: Icon(Icons.drag_indicator, size: 20),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15),
+                      ),
+                    ),
+                    Switch(value: group['show'] != false, onChanged: onToggle),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        info,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: IconButton(
+                        tooltip: '编辑',
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        onPressed: onEdit,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: IconButton(
+                        tooltip: '删除',
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        onPressed: onDelete,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 新增 / 编辑一个分组。返回 true 表示已保存。
 Future<bool?> showBookGroupEditDialog(
   BuildContext context, {
   Map<String, dynamic>? group,
-}) =>
-    showDialog<bool>(
-      context: context,
-      builder: (_) => _BookGroupEditDialog(group: group),
-    );
+}) => showDialog<bool>(
+  context: context,
+  builder: (_) => _BookGroupEditDialog(group: group),
+);
 
 class _BookGroupEditDialog extends StatefulWidget {
   const _BookGroupEditDialog({this.group});
@@ -282,9 +370,9 @@ class _BookGroupEditDialogState extends State<_BookGroupEditDialog> {
       if (mounted) setState(() => _cover.text = target.path);
     } on Object {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('选图失败，可直接在输入框填封面地址')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('选图失败，可直接在输入框填封面地址')));
       }
     }
   }
@@ -339,98 +427,106 @@ class _BookGroupEditDialogState extends State<_BookGroupEditDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.group == null ? '新增分组' : '编辑分组'),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _name,
-                decoration: const InputDecoration(
-                  labelText: '分组名称',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: _name,
+                  decoration: const InputDecoration(
+                    labelText: '分组名称',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _cover,
-                      decoration: const InputDecoration(
-                        labelText: '封面（可选，本地图片或网址）',
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _cover,
+                        decoration: const InputDecoration(
+                          labelText: '封面（可选，本地图片或网址）',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setState(() {}),
                       ),
-                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: '从相册选择图片',
+                      icon: const Icon(Icons.image_outlined),
+                      onPressed: _pickCover,
+                    ),
+                  ],
+                ),
+                if (_cover.text.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: _cover.text.startsWith('http')
+                        ? Image.network(
+                            _cover.text,
+                            height: 72,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox(
+                              height: 72,
+                              child: Center(child: Text('封面加载失败')),
+                            ),
+                          )
+                        : Image.file(
+                            File(_cover.text),
+                            height: 72,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox(
+                              height: 72,
+                              child: Center(child: Text('封面文件不存在')),
+                            ),
+                          ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  initialValue: _bookSort,
+                  decoration: const InputDecoration(
+                    labelText: '本组排序方式',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final entry in _sortLabels.entries)
+                      DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _bookSort = v ?? -1),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('参与目录更新'),
+                  subtitle: const Text('书架「更新目录」会包含本组书籍'),
+                  value: _enableRefresh,
+                  onChanged: (v) => setState(() => _enableRefresh = v),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filledTonal(
-                    tooltip: '从相册选择图片',
-                    icon: const Icon(Icons.image_outlined),
-                    onPressed: _pickCover,
-                  ),
                 ],
-              ),
-              if (_cover.text.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: _cover.text.startsWith('http')
-                      ? Image.network(
-                          _cover.text,
-                          height: 72,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const SizedBox(
-                            height: 72,
-                            child: Center(child: Text('封面加载失败')),
-                          ),
-                        )
-                      : Image.file(
-                          File(_cover.text),
-                          height: 72,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const SizedBox(
-                            height: 72,
-                            child: Center(child: Text('封面文件不存在')),
-                          ),
-                        ),
-                ),
               ],
-              const SizedBox(height: 12),
-              DropdownButtonFormField<int>(
-                initialValue: _bookSort,
-                decoration: const InputDecoration(
-                  labelText: '本组排序方式',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: [
-                  for (final entry in _sortLabels.entries)
-                    DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-                ],
-                onChanged: (v) => setState(() => _bookSort = v ?? -1),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('参与目录更新'),
-                subtitle: const Text('书架「更新目录」会包含本组书籍'),
-                value: _enableRefresh,
-                onChanged: (v) => setState(() => _enableRefresh = v),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

@@ -47,8 +47,19 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
   /// 一张 1080×16000 的条漫原图 69MB，降采样后只有 7MB 左右。
   final int? targetWidth;
 
-  /// 还原结果的文件名。与上一版实现保持一致，旧缓存继续可用。
+  /// 还原结果的文件名。
+  ///
+  /// 必须带版本号：v1 缓存是「先降采样、再按缩放高度分带」的产物，几何已经
+  /// 错了（见 `bandSlices` 的说明）。沿用旧文件名会让升级后的用户继续看到
+  /// 错位图，而且永远不会重算。
   String? get fixedPath {
+    final path = localPath;
+    if (path == null || path.isEmpty) return null;
+    return '$path.unscrambled.v2.png';
+  }
+
+  /// 旧版还原缓存的路径，升级后顺手删掉（几何错误，留着只占空间）。
+  String? get _legacyFixedPath {
     final path = localPath;
     if (path == null || path.isEmpty) return null;
     return '$path.unscrambled.png';
@@ -78,6 +89,8 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
     // 1) 上次已经还原过的文件：直接解码，省掉重排。
     final fixedPath = key.fixedPath;
     if (fixedPath != null) {
+      final legacy = key._legacyFixedPath;
+      if (legacy != null) unawaited(_deleteQuietly(legacy));
       final restored = await _readFixed(fixedPath, decode);
       if (restored != null) return ImageInfo(image: restored);
     }
@@ -85,7 +98,15 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
     // 2) 原始字节 → 解码（按显示宽度降采样）→ 逐带重排。
     final bytes = await _sourceBytes(key);
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final codec = await _instantiate(key, decode, buffer);
+    // 降采样前必须记住原图尺寸：带几何定义在原图坐标里，缩放后只能等比映射，
+    // 不能拿缩放高度重新整除（那会让每条带的边界偏移 1~4px）。
+    ui.Size? intrinsicSize;
+    final codec = await _instantiate(
+      key,
+      decode,
+      buffer,
+      onIntrinsicSize: (size) => intrinsicSize = size,
+    );
     final ui.Image source;
     try {
       final frame = await codec.getNextFrame();
@@ -96,7 +117,11 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
 
     final ui.Image fixed;
     try {
-      fixed = await unscrambleBands(source, key.bands);
+      fixed = await unscrambleBands(
+        source,
+        key.bands,
+        intrinsicSize: intrinsicSize,
+      );
     } catch (_) {
       source.dispose();
       rethrow;
@@ -140,17 +165,30 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
   Future<ui.Codec> _instantiate(
     ScrambledImageProvider key,
     ImageDecoderCallback decode,
-    ui.ImmutableBuffer buffer,
-  ) {
+    ui.ImmutableBuffer buffer, {
+    void Function(ui.Size size)? onIntrinsicSize,
+  }) {
     final target = key.targetWidth;
     if (target == null || target <= 0) return decode(buffer);
     return decode(
       buffer,
       getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
+        onIntrinsicSize?.call(
+          ui.Size(intrinsicWidth.toDouble(), intrinsicHeight.toDouble()),
+        );
         final width = target < intrinsicWidth ? target : intrinsicWidth;
         return ui.TargetImageSize(width: width);
       },
     );
+  }
+
+  static Future<void> _deleteQuietly(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } on Object {
+      // 删不掉只是多占一点空间。
+    }
   }
 
   /// 原始字节：优先内核缓存文件，其次网络（带防盗链头）。
@@ -275,38 +313,113 @@ class ScrambledReaderImage extends StatelessWidget {
   }
 }
 
-/// 按站点算法把倒序带重排：从底部往上取带，画到顶部往下。
+/// 一条带的重排参数：目标区间与源区间（左闭右开，坐标系同一个）。
+@immutable
+class BandSlice {
+  const BandSlice(this.dstTop, this.dstBottom, this.srcTop, this.srcBottom);
+
+  final int dstTop;
+  final int dstBottom;
+  final int srcTop;
+  final int srcBottom;
+
+  int get dstHeight => dstBottom - dstTop;
+  int get srcHeight => srcBottom - srcTop;
+
+  @override
+  String toString() =>
+      'BandSlice(dst=$dstTop..$dstBottom, src=$srcTop..$srcBottom)';
+}
+
+/// 计算分带几何：`bands` 条带从源图底部往上取，依次画到顶部往下。
 ///
-/// 与 `viewport` chunk 的分支一一对应：第 `i` 条带从源图 `height - (i+1)*bh - g`
-/// 取，画到目标 `i*bh + g`；`g = height % bands` 的余数归到第一条（源图最底那条）。
-/// 这里用浮点矩形交给 `drawImageRect` 采样，不手工搬像素。
+/// 站点语义：`q = H ~/ bands`、`g = H % bands`，**余数归第一条带**
+/// （目标最上方那条，源图最下方那条），其余每条高 `q`。目标边界是
+/// `D[i] = i*q + (i>0 ? g : 0)`，源边界是 `S[j] = j*q`（最后一条补到 `H`）。
+///
+/// **几何必须定义在原图坐标里**：图片会按显示宽度降采样，缩放后的高度与原图
+/// 高度不成整数倍。若直接拿缩放高度重新 `~/ bands` 分带，每条带的边界都会
+/// 相对原图偏移 1~4px（缩放比越大偏得越多），表现为「画面中间一条一条的
+/// 横向错位」。这里先把边界算在原图坐标，再等比映射并取整，缩放前后几何一致。
+///
+/// [intrinsicHeight] 为解码前的原图高度；为 null 表示没有降采样。
+/// 返回空列表表示无需还原（带数非法或图比带数还矮）。
+List<BandSlice> bandSlices({
+  required int height,
+  required int bands,
+  int? intrinsicHeight,
+}) {
+  if (height <= 0 || bands <= 1) return const [];
+  final h = (intrinsicHeight != null && intrinsicHeight > 0)
+      ? intrinsicHeight
+      : height;
+  if (h < bands) return const [];
+  final q = h ~/ bands;
+  final g = h % bands;
+  final scale = height / h;
+  int edge(int y) => (y * scale).round();
+
+  final dstEdges = [
+    for (var i = 0; i <= bands; i++) edge(i * q + (i > 0 ? g : 0)),
+  ];
+  final srcEdges = [for (var j = 0; j < bands; j++) edge(j * q), edge(h)];
+
+  final out = <BandSlice>[];
+  for (var i = 0; i < bands; i++) {
+    final dstTop = dstEdges[i];
+    final dstBottom = dstEdges[i + 1];
+    if (dstBottom <= dstTop) continue;
+    out.add(
+      BandSlice(
+        dstTop,
+        dstBottom,
+        srcEdges[bands - 1 - i],
+        srcEdges[bands - i],
+      ),
+    );
+  }
+  return out;
+}
+
+/// 按站点算法把倒序带重排：从底部往上取带，画到顶部往下。
 ///
 /// 抽成顶层函数是为了能单测：`bands <= 1` 或尺寸非法时原样返回，调用方自己
 /// 负责 dispose。
-Future<ui.Image> unscrambleBands(ui.Image source, int bands) async {
+Future<ui.Image> unscrambleBands(
+  ui.Image source,
+  int bands, {
+  ui.Size? intrinsicSize,
+}) async {
   final width = source.width;
   final height = source.height;
   if (width <= 0 || height <= 0 || bands <= 1) return source;
 
-  final remainder = height % bands;
-  final bandHeight = height ~/ bands;
+  final slices = bandSlices(
+    height: height,
+    bands: bands,
+    intrinsicHeight: intrinsicSize?.height.round(),
+  );
+  if (slices.isEmpty) return source;
+
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   final paint = Paint()..filterQuality = FilterQuality.medium;
 
-  for (var i = 0; i < bands; i++) {
-    var h = bandHeight;
-    var dy = bandHeight * i;
-    final sy = height - bandHeight * (i + 1) - remainder;
-    if (i == 0) {
-      h += remainder;
-    } else {
-      dy += remainder;
-    }
+  for (final slice in slices) {
     canvas.drawImageRect(
       source,
-      Rect.fromLTWH(0, sy.toDouble(), width.toDouble(), h.toDouble()),
-      Rect.fromLTWH(0, dy.toDouble(), width.toDouble(), h.toDouble()),
+      Rect.fromLTWH(
+        0,
+        slice.srcTop.toDouble(),
+        width.toDouble(),
+        slice.srcHeight.toDouble(),
+      ),
+      Rect.fromLTWH(
+        0,
+        slice.dstTop.toDouble(),
+        width.toDouble(),
+        slice.dstHeight.toDouble(),
+      ),
       paint,
     );
   }

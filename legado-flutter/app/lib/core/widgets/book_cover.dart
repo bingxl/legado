@@ -44,6 +44,19 @@ class BookCover extends StatelessWidget {
     );
     final src = normalizeImageUrl(url);
 
+    // 列表封面通常只有几十 dp，按原始尺寸解码会迅速挤爆 ImageCache；
+    // 只给宽度（有宽度时）让引擎保持宽高比，BoxFit.cover 再做裁剪。
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final int? cacheWidth = width != null && width! > 0 && width!.isFinite
+        ? (width! * dpr).round()
+        : null;
+    final int? cacheHeight = cacheWidth == null &&
+            height != null &&
+            height! > 0 &&
+            height!.isFinite
+        ? (height! * dpr).round()
+        : null;
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: SizedBox(
@@ -60,6 +73,8 @@ class BookCover extends StatelessWidget {
                 height: height,
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.medium,
+                cacheWidth: cacheWidth,
+                cacheHeight: cacheHeight,
                 semanticLabel: name.isEmpty ? '封面' : '$name 封面',
                 // 加载完成前显示兜底图：比一片透明更像「正在加载封面」，
                 // 也不会让列表里出现高度为 0 的空洞。

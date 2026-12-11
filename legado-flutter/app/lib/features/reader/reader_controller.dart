@@ -42,7 +42,10 @@ Map<String, ImageTransform> parseImagePlans(Object? raw) {
     if (op.isEmpty) return;
     final bands = value['bands'];
     final parsed = bands is num ? bands.toInt() : int.tryParse('$bands');
-    plans[normalizeImageUrl('$key') ?? '$key'] = ImageTransform(op, bands: parsed);
+    plans[normalizeImageUrl('$key') ?? '$key'] = ImageTransform(
+      op,
+      bands: parsed,
+    );
   });
   return plans;
 }
@@ -124,8 +127,7 @@ class ReaderController extends ChangeNotifier {
   Map<String, String> _imagePaths = const {};
 
   /// 按图片地址查本地缓存；没有则返回 null，渲染层回落到网络。
-  String? imagePathOf(String url) =>
-      _imagePaths[normalizeImageUrl(url) ?? url];
+  String? imagePathOf(String url) => _imagePaths[normalizeImageUrl(url) ?? url];
 
   /// 内核算好的像素变换：`归一化 URL → 算法`（来自 `Reader.GetContent.imagePlans`）。
   ///
@@ -138,8 +140,7 @@ class ReaderController extends ChangeNotifier {
 
   /// 文字章正文里的插图地址（按正文出现顺序）。
   /// 双击插图时用它作为全屏看图的图源列表。
-  List<String> get inlineImages =>
-      _imageUrls.values.toList(growable: false);
+  List<String> get inlineImages => _imageUrls.values.toList(growable: false);
 
   /// 只有「整章只有图片、没有文字」才按漫画铺开。
   ///
@@ -394,18 +395,63 @@ class ReaderController extends ChangeNotifier {
     return false;
   }
 
-  Future<void> nextChapter() async {
+  /// [notifyStart] 为 false 时连「开始加载」也不广播（进入阅读器首次定位用）。
+  ///
+  /// 注意：它**不再**决定「切章要不要先广播一次」。原实现先把 `chapterIndex`
+  /// 改成新章再 await 正文，那一刻 `pages` / `pageIndex` 还是上一章的，监听方
+  /// 看到的是一组自相矛盾的状态（对齐、进度、菜单标题全部错位）。现在章号
+  /// 与正文、分页一起提交（见 [_openChapter]），「开始加载」那次广播里章号仍是
+  /// 旧的，任何时刻的状态都是自洽的。
+  Future<void> nextChapter({bool notifyStart = true}) async {
     // 跳过卷标题，直接落到下一个正文章节；没有就停在原处。
     final next = _readableFrom(_chapterIndex + 1);
     if (next == null) return;
-    await _openChapter(next);
+    await _openChapter(next, notifyStart: notifyStart);
   }
 
-  Future<void> prevChapter() async {
+  Future<void> prevChapter({bool notifyStart = true}) async {
     final previous = _readableBackward(_chapterIndex - 1);
     if (previous == null) return;
     // 上一章落到最后一页，符合「往回翻」的直觉。
-    await _openChapter(previous, atEnd: true);
+    await _openChapter(previous, atEnd: true, notifyStart: notifyStart);
+  }
+
+  /// 相邻章节的「衔接页」：滚动模式无缝换章用。
+  ///
+  /// [dir] < 0 取上一章最后一页，> 0 取下一章第一页。只读：不改章节、不改页码，
+  /// 用的还是当前版心与排版参数重新分页。`paginate` 是纯函数，所以拿到的那一页
+  /// 与真正切过去之后的分页结果逐块一致 —— 这正是「挂上去 → 滚进去 → 再正式换章」
+  /// 整个过程不跳画面（不闪烁）的前提。
+  ///
+  /// 没有可读邻章、版面未定、邻章抓取失败都返回 null，调用方回落到硬切章。
+  Future<ChapterEdge?> edgePage(int dir) async {
+    if (_chapters.isEmpty || _viewport.isEmpty) return null;
+    final index = dir < 0
+        ? _readableBackward(_chapterIndex - 1)
+        : _readableFrom(_chapterIndex + 1);
+    if (index == null) return null;
+    final _ChapterData data;
+    try {
+      data = await _chapterData(index);
+    } catch (_) {
+      return null;
+    }
+    final pages = paginate(
+      paragraphs: data.paragraphs,
+      pageSize: _style.contentSize(_viewport),
+      typography: _style.typography,
+      imageUrls: data.imageUrls,
+    );
+    if (pages.isEmpty) return null;
+    final title = data.title.isNotEmpty
+        ? data.title
+        : '${_chapters[index]['title'] ?? ''}';
+    return ChapterEdge(
+      chapterIndex: index,
+      title: title,
+      pageCount: pages.length,
+      page: dir < 0 ? pages.last : pages.first,
+    );
   }
 
   /// 前后是否还有可读章节。点击翻页到边界时用它区分
@@ -433,6 +479,15 @@ class ReaderController extends ChangeNotifier {
     return _readableFrom(index) ?? _readableBackward(index) ?? index;
   }
 
+  /// 切到第 [index] 章。
+  ///
+  /// **原子提交**：`_chapterIndex` 直到正文抓完、分页算好才和 `_pages` /
+  /// `_pageIndex` 一起改。原来的写法是先改章号再 await 正文，等于对外广播了
+  /// 一个「章号已新、页码与分页仍旧」的中间态：滚动视图会拿旧章读到的那一页
+  /// 去新章对齐（下一章没缓存时这次广播与正文到达相隔几十帧，错误位置早就
+  /// 画出来了），等正文到达又因为页数没变被跳过 —— 就是「菜单显示第 1 页、
+  /// 画面停在第 20 多页」的来源。现在加载期间 UI 一直显示上一章（自洽），
+  /// 数据到齐一次性换掉，观察者不需要再用 chapterLoading 去猜哪次广播可信。
   Future<void> _openChapter(
     int index, {
     int offset = 0,
@@ -454,9 +509,8 @@ class ReaderController extends ChangeNotifier {
 
     final chapter = _chapters[target];
     final fallbackTitle = '${chapter['title'] ?? ''}';
-    _chapterIndex = target;
-    // 标题先不落到 _chapterTitle：正文还没到，页脚/菜单仍显示上一章，
-    // 等数据回来再一起切换，避免「新标题 + 旧正文」的错位闪动。
+    // 章号与标题先不落：此刻还没有新章正文，提前改会让页脚/菜单显示
+    // 「新标题 + 旧正文」，等下数据到齐再一起切换。
     _chapterLoading = true;
     _error = null;
     if (notifyStart) notifyListeners();
@@ -480,6 +534,8 @@ class ReaderController extends ChangeNotifier {
       _imageIndex = isManga
           ? offset.clamp(0, _images.isEmpty ? 0 : _images.length - 1)
           : 0;
+      // 提交点：章号、标题、分页、页码在这一刻一起生效。
+      _chapterIndex = target;
       _chapterTitle = data.title.isNotEmpty ? data.title : fallbackTitle;
       // keepPosition：刷新当前章时停在原来那句话附近。
       // 传 null 让 _repaginate 回落到 currentPage.startOffset（此时还是旧分页）。
@@ -490,24 +546,30 @@ class ReaderController extends ChangeNotifier {
       loaded = true;
     } on LegadoError catch (e) {
       if (token != _loadToken) return;
+      _chapterIndex = target;
+      _chapterTitle = fallbackTitle;
       _paragraphs = const [];
       _imageUrls = const {};
       _images = const [];
       _imagePaths = const {};
       _imagePlans = const {};
       _pages = const [];
+      _pageIndex = 0;
       _hasContent = false;
       _error = '${e.code}: ${e.message}';
     } catch (e) {
       if (token != _loadToken) return;
       // 传输层异常（core 掉线、JSON 解析失败等）也要落到错误态，
       // 否则会停在「上一章内容 + 进度条" 的半截状态。
+      _chapterIndex = target;
+      _chapterTitle = fallbackTitle;
       _paragraphs = const [];
       _imageUrls = const {};
       _images = const [];
       _imagePaths = const {};
       _imagePlans = const {};
       _pages = const [];
+      _pageIndex = 0;
       _hasContent = false;
       _error = '$e';
     } finally {
@@ -663,11 +725,10 @@ class ReaderController extends ChangeNotifier {
     // 漫画章记「第几张图」（原版 durChapterPos），文字章记「第几页」。
     // 两者都落在 core 的 chapterPos 字段里，按章类型解释。
     final page = manga ? _imageIndex : _pageIndex;
-    final position = manga
-        ? _imageIndex
-        : currentPage?.startOffset ?? 0;
+    final position = manga ? _imageIndex : currentPage?.startOffset ?? 0;
     // core 的 scrollPercent 口径是 0~100（见 domain/book.go），内部计算保持 0~1。
-    final scrollPercent = (manga
+    final scrollPercent =
+        (manga
             ? readPercentForIndex(_imageIndex, _images.length)
             : chapterPercent) *
         100;
@@ -720,6 +781,24 @@ class ReaderController extends ChangeNotifier {
       ShelfEvents.changed();
     }
   }
+}
+
+/// 滚动模式换章用的「衔接页」：邻章被挂在列表头/尾的那一页。
+///
+/// 带上邻章自己的标题与页数，是为了这一页在衔接期显示 `<标题> 12/20` 而不是
+/// 当前章的编号 —— 否则紧接着的换章会让页脚跳一下。
+class ChapterEdge {
+  const ChapterEdge({
+    required this.chapterIndex,
+    required this.title,
+    required this.page,
+    required this.pageCount,
+  });
+
+  final int chapterIndex;
+  final String title;
+  final PageSlice page;
+  final int pageCount;
 }
 
 class _ChapterData {

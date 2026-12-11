@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/bridge/legado_client.dart';
 import 'source_api.dart';
@@ -156,16 +157,8 @@ class _SourceEditPageState extends State<SourceEditPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
-              _field(
-                controller: _name,
-                label: '名称',
-                hint: '留空时用书源地址代替',
-              ),
-              _field(
-                controller: _group,
-                label: '分组',
-                hint: '多个分组用逗号分隔',
-              ),
+              _field(controller: _name, label: '名称', hint: '留空时用书源地址代替'),
+              _field(controller: _group, label: '分组', hint: '多个分组用逗号分隔'),
               _field(
                 controller: _url,
                 label: '书源地址',
@@ -256,10 +249,36 @@ class _SourceEditPageState extends State<SourceEditPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // 不用 Row + Spacer：窄屏上四个按钮会横向溢出；Wrap 在宽屏仍是一行，
+        // 窄屏自动折行，复制/粘贴不需要按平台单独布局。
+        Wrap(
+          spacing: 4,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('原始 JSON', style: TextStyle(fontWeight: FontWeight.w600)),
-            const Spacer(),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                '原始 JSON',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            Tooltip(
+              message: '复制书源',
+              child: TextButton.icon(
+                onPressed: _loading || _saving ? null : _copySource,
+                icon: const Icon(Icons.copy_all_outlined, size: 18),
+                label: const Text('复制'),
+              ),
+            ),
+            Tooltip(
+              message: '粘贴书源',
+              child: TextButton.icon(
+                onPressed: _loading || _saving ? null : _pasteSource,
+                icon: const Icon(Icons.content_paste_go, size: 18),
+                label: const Text('粘贴'),
+              ),
+            ),
             TextButton.icon(
               onPressed: _fillFromRaw,
               icon: const Icon(Icons.sync_alt, size: 18),
@@ -332,6 +351,112 @@ class _SourceEditPageState extends State<SourceEditPage> {
     );
   }
 
+  /// 复制当前编辑中的完整书源。
+  ///
+  /// 对齐原版 `menu_copy_source` 的语义：导出的是「表单 + raw」合成后的对象，
+  /// 而不是只复制编辑器里的原文，否则用户刚改的名称/分组/启用状态会丢。
+  Future<void> _copySource() async {
+    final raw = _raw.text.trim();
+    if (raw.isEmpty && _url.text.trim().isEmpty) {
+      _snack('书源地址为空，没有可复制的书源');
+      return;
+    }
+
+    // raw 本身语法错误时不擅自丢字段，原样复制让用户至少能带走文本。
+    if (raw.isNotEmpty && _rawError != null) {
+      if (!await _writeClipboard(raw)) return;
+      _snack('JSON 格式有误，已复制原始文本');
+      return;
+    }
+
+    String text;
+    try {
+      text = SourceUtils.composeSourceJson(
+        raw: raw,
+        name: _name.text,
+        group: _group.text,
+        url: _url.text,
+        comment: _comment.text,
+        enabled: _enabled,
+        order: int.tryParse(_order.text.trim()) ?? 0,
+      );
+    } on FormatException catch (e) {
+      _snack('无法生成书源 JSON：${e.message}');
+      return;
+    }
+
+    if (!await _writeClipboard(text)) return;
+    final label = _name.text.trim();
+    _snack(label.isEmpty ? '书源已复制到剪贴板' : '已复制书源「$label」');
+  }
+
+  /// 写剪贴板；失败时给出提示并返回 false。
+  Future<bool> _writeClipboard(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return mounted;
+    } on PlatformException catch (e) {
+      _snack('复制失败：${e.message ?? e.code}');
+      return false;
+    } catch (e) {
+      _snack('复制失败：$e');
+      return false;
+    }
+  }
+
+  /// 粘贴剪贴板里的书源 JSON。
+  ///
+  /// 支持单个对象和数组（取第一个可识别书源）；URL 订阅不在这里处理，
+  /// 避免「粘贴」先触发一次入库，用户还没确认就多出一条书源。
+  Future<void> _pasteSource() async {
+    String? text;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      text = data?.text;
+    } on PlatformException catch (e) {
+      _snack('读取剪贴板失败：${e.message ?? e.code}');
+      return;
+    } catch (e) {
+      _snack('读取剪贴板失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    final raw = text?.trim() ?? '';
+    if (raw.isEmpty) {
+      _snack('剪贴板为空');
+      return;
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      _snack('暂不支持从 URL 粘贴；请在书源列表使用「从 URL 导入」');
+      return;
+    }
+
+    final source = SourceUtils.parseSourceText(raw);
+    if (source == null) {
+      _snack('剪贴板里没有可识别的书源 JSON');
+      return;
+    }
+
+    final pretty = SourceUtils.prettyJsonMap(source);
+    _raw.text = pretty;
+    setState(() {
+      _name.text = '${source['bookSourceName'] ?? ''}';
+      _group.text = '${source['bookSourceGroup'] ?? ''}';
+      _url.text = '${source['bookSourceUrl'] ?? ''}';
+      _comment.text = '${source['bookSourceComment'] ?? ''}';
+      final order =
+          (source['customOrder'] as num?)?.toInt() ??
+          (source['order'] as num?)?.toInt() ??
+          0;
+      _order.text = '$order';
+      _enabled = source['enabled'] != false;
+      _rawError = SourceUtils.checkRawJson(pretty);
+    });
+
+    final label = _name.text.trim();
+    _snack(label.isEmpty ? '已粘贴书源' : '已粘贴书源「$label」');
+  }
+
   Future<void> _save() async {
     if (_saving) return;
 
@@ -349,8 +474,14 @@ class _SourceEditPageState extends State<SourceEditPage> {
           title: const Text('JSON 格式有误'),
           content: Text('$_rawError\n\n仍然保存吗？保存后需要手动修正才能使用该源。'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('返回修改')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('仍然保存')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('返回修改'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('仍然保存'),
+            ),
           ],
         ),
       );

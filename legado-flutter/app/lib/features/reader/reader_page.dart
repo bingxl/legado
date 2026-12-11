@@ -93,14 +93,16 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
     // ReadBook + 服务持有状态，Flutter 版用控制器交接实现同一效果）。
     final manager = ReadAloudManager.instance;
     final adopted = manager.takeDetached(widget.bookId);
-    _controller = adopted ?? ReaderController(
-      bookId: widget.bookId,
-      initialChapter: widget.initialChapter,
-      initialChapterPos: widget.initialChapterPos,
-      // 首次进入时按 core 里存的偏好排版；之后菜单里的调整会写回 core。
-      style: ReaderPrefs.style,
-      initialBookName: widget.bookName,
-    );
+    _controller =
+        adopted ??
+        ReaderController(
+          bookId: widget.bookId,
+          initialChapter: widget.initialChapter,
+          initialChapterPos: widget.initialChapterPos,
+          // 首次进入时按 core 里存的偏好排版；之后菜单里的调整会写回 core。
+          style: ReaderPrefs.style,
+          initialBookName: widget.bookName,
+        );
     _controller.addListener(_onControllerChanged);
     if (adopted == null) {
       _controller.load();
@@ -684,7 +686,10 @@ class _MangaViewState extends State<_MangaView> {
     });
   }
 
-  late int _chapter = widget.controller.chapterIndex;
+  /// 上一次看到的章号。必须在 [initState] 里取初值：用 `late ... =` 惰性求值
+  /// 会在「第一次被读到」时才算，而第一次读往往就是换章后的那次通知，
+  /// 拿到的已是新值，换章永远判不出来。
+  int _chapter = 0;
   final OverscrollAccumulator _overscroll = OverscrollAccumulator();
   bool _swapping = false;
 
@@ -743,26 +748,30 @@ class _MangaViewState extends State<_MangaView> {
     if (count <= 0 || !_scroll.hasClients) return;
     final target = index.clamp(0, count - 1);
     final max = _scroll.position.maxScrollExtent;
-    final offset = max <= 0 ? 0.0 : max * (count <= 1 ? 0 : target / (count - 1));
+    final offset = max <= 0
+        ? 0.0
+        : max * (count <= 1 ? 0 : target / (count - 1));
     unawaited(
-      _scroll.animateTo(
-        offset,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-      ).then((_) {
-        final ctx = mounted ? _keyOf(target).currentContext : null;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            // ignore: use_build_context_synchronously
-            ctx,
-            duration: const Duration(milliseconds: 100),
-            alignment: 0,
-          );
-        }
-        // 拖动进度条是程序跳图，必须让进度条立刻落到新位置；
-        // 滚动路径默认不 notify（见 noteImageIndex 的说明）。
-        if (mounted) widget.controller.noteImageIndex(target, notify: true);
-      }),
+      _scroll
+          .animateTo(
+            offset,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          )
+          .then((_) {
+            final ctx = mounted ? _keyOf(target).currentContext : null;
+            if (ctx != null) {
+              Scrollable.ensureVisible(
+                // ignore: use_build_context_synchronously
+                ctx,
+                duration: const Duration(milliseconds: 100),
+                alignment: 0,
+              );
+            }
+            // 拖动进度条是程序跳图，必须让进度条立刻落到新位置；
+            // 滚动路径默认不 notify（见 noteImageIndex 的说明）。
+            if (mounted) widget.controller.noteImageIndex(target, notify: true);
+          }),
     );
   }
 
@@ -786,6 +795,7 @@ class _MangaViewState extends State<_MangaView> {
   @override
   void initState() {
     super.initState();
+    _chapter = widget.controller.chapterIndex;
     widget.controller.addListener(_syncChapter);
     _restorePosition();
   }
@@ -793,26 +803,38 @@ class _MangaViewState extends State<_MangaView> {
   @override
   void dispose() {
     widget.controller.removeListener(_syncChapter);
+    _restoreTimer?.cancel();
     _glideTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
+  /// 续读位置恢复的定时器：换章时必须取消（见 [_restorePosition]）。
+  Timer? _restoreTimer;
+
   /// 续读：滚回本章上次看到的那张图。
   ///
   /// 首帧之后才能滚（那时才有 maxScrollExtent），且图片是边加载边撑高的，
   /// 所以先按比例滚一次、图片陆续到位后再校正一次。
+  ///
+  /// 两次都用「发起恢复时的章号」做守卫，而不是 [_chapter]：`_syncChapter` 会在
+  /// 换章时把 `_chapter` 改成新章，用它守卫等于给「换章后继续按旧图序定位」
+  /// 放行 —— 新章会先被滚到旧章读到的那张图附近，图片加载完高度一变又漂得更远，
+  /// 同时把旧图序写进新章进度。换章时由 [_syncChapter] 取消这个定时器。
   void _restorePosition() {
     final target = widget.controller.imageIndex;
     if (target <= 0 || widget.controller.imageCount <= 1) return;
+    final chapter = widget.controller.chapterIndex;
     _restoring = true;
     // 两段式：首帧后先滚到大致位置，等图片陆续撑开高度再精确定位一次。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || widget.controller.chapterIndex != chapter) return;
       scrollToImage(target);
     });
-    Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || widget.controller.chapterIndex != _chapter) {
+    _restoreTimer?.cancel();
+    _restoreTimer = Timer(const Duration(milliseconds: 350), () {
+      _restoreTimer = null;
+      if (!mounted || widget.controller.chapterIndex != chapter) {
         _restoring = false;
         return;
       }
@@ -823,15 +845,30 @@ class _MangaViewState extends State<_MangaView> {
     });
   }
 
-  /// 换章后回到顶部：否则在新章图片还没铺满时，滚动位置会停在上一章的底部。
+  /// 换章后回到第一张。
+  ///
+  /// ListView 的滚动偏移**不会**因为 itemCount 变化而自动归零：新章图片更多时
+  /// 它会原地保留旧偏移，于是「菜单显示第 1 张、画面停在第 20 多张」，而菜单那栏
+  /// 读的是 controller 的 imageIndex（=0），两边对不上。
+  ///
+  /// 而且必须等新章内容真的到了再跳：`chapterLoading` 期间列表里还是上一章的图，
+  /// 此时 `jumpTo(0)` 只是把旧列表滚回顶部，等新图替换进来偏移又落在旧位置。
+  /// controller 现在的切章是原子提交（章号与内容一起换），所以这一次通知就是
+  /// 内容到齐的时刻。
   void _syncChapter() {
-    if (widget.controller.chapterIndex == _chapter) return;
-    _chapter = widget.controller.chapterIndex;
+    final controller = widget.controller;
+    if (controller.chapterIndex == _chapter) return;
+    if (controller.chapterLoading) return;
+    _chapter = controller.chapterIndex;
     _overscroll.reset();
-    // 换章后位置由最新一次 _openChapter 决定（通常从章首开始），恢复态作废。
-    _restoring = false;
+    // 换章后位置由最新一次 _openChapter 决定（从章首开始），旧章的恢复态作废。
+    _restoreTimer?.cancel();
+    _restoreTimer = null;
+    _restoring = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+      if (!mounted) return;
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _restoring = false;
     });
   }
 

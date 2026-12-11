@@ -73,6 +73,92 @@ class SourceUtils {
     }
   }
 
+  /// 解析剪贴板里的书源文本。
+  ///
+  /// 接受单个书源对象，或书源数组（取第一个）；数组为空、非法 JSON、
+  /// 对象里没有书源字段时不返回结果。URL 订阅不在这里处理——编辑页
+  /// 不应为了「粘贴」先把远端内容导入数据库。
+  static Map<String, dynamic>? parseSourceText(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+
+    Map<String, dynamic>? asSource(Object? value) {
+      if (value is! Map) return null;
+      final map = Map<String, dynamic>.from(value);
+      final hasUrl = '${map['bookSourceUrl'] ?? ''}'.trim().isNotEmpty;
+      final hasName = '${map['bookSourceName'] ?? ''}'.trim().isNotEmpty;
+      // `searchUrl` 是旧版书源格式，本端不会现场转换，不能当现代书源接收。
+      final hasRule = map.keys.any(
+        (k) =>
+            k == 'ruleSearch' ||
+            k == 'ruleExplore' ||
+            k == 'ruleBookInfo' ||
+            k == 'ruleToc' ||
+            k == 'ruleContent' ||
+            k == 'exploreUrl',
+      );
+      return hasUrl || hasName || hasRule ? map : null;
+    }
+
+    if (decoded is Map) return asSource(decoded);
+    if (decoded is List) {
+      for (final item in decoded) {
+        final source = asSource(item);
+        if (source != null) return source;
+      }
+    }
+    return null;
+  }
+
+  /// 对象 → 两空格缩进 JSON，供粘贴后回填 raw 编辑器。
+  static String prettyJsonMap(Map<String, dynamic> value) =>
+      const JsonEncoder.withIndent('  ').convert(value);
+
+  /// 用当前表单值合成待复制的书源 JSON。
+  ///
+  /// 语义与 `Source.Save` 保持一致：只覆盖非空管理字段，raw 里的规则与
+  /// 其它字段原样保留；`enabled` / `customOrder` 始终以界面为准。
+  /// raw 为空时以空对象为底，便于新建页直接复制一份只有地址的草稿。
+  static String composeSourceJson({
+    required String raw,
+    required String name,
+    required String group,
+    required String url,
+    required String comment,
+    required bool enabled,
+    required int order,
+  }) {
+    final text = raw.trim();
+    Map<String, dynamic> map;
+    if (text.isEmpty) {
+      map = <String, dynamic>{};
+    } else {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) {
+        throw const FormatException('书源应为一个 JSON 对象');
+      }
+      map = Map<String, dynamic>.from(decoded);
+    }
+
+    final trimmedUrl = url.trim();
+    final trimmedName = name.trim();
+    final trimmedGroup = group.trim();
+    final trimmedComment = comment.trim();
+    if (trimmedUrl.isNotEmpty) map['bookSourceUrl'] = trimmedUrl;
+    if (trimmedName.isNotEmpty) map['bookSourceName'] = trimmedName;
+    if (trimmedGroup.isNotEmpty) map['bookSourceGroup'] = trimmedGroup;
+    if (trimmedComment.isNotEmpty) map['bookSourceComment'] = trimmedComment;
+    map['enabled'] = enabled;
+    map['customOrder'] = order;
+    return prettyJsonMap(map);
+  }
+
   /// 从 raw 中提取管理字段，供「新建时只贴了 JSON」的场景补齐表单。
   ///
   /// 键名与原版 Legado 书源格式保持一致；缺失的字段不出现在结果里。

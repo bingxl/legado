@@ -64,8 +64,22 @@ class ReaderPagerState extends State<ReaderPager>
   bool _turning = false;
   double _dragDx = 0;
 
+  /// 当前翻页动画所属的章号。
+  ///
+  /// `_from/_to` 是开动画时的页面快照，属于那一章。若动画途中换了章
+  /// （菜单下一章 / 朗读翻页 / 边界自动换章），动画结束时会再提交一次
+  /// `turnPage`，把新章从第 1 页往后多推一格，画面停在「第 N 页」而菜单
+  /// 仍显示刚换过来的页码。发现章号变了就直接丢弃快照。
+  int _animChapter = 0;
+
   /// 点击判定（见 [ReaderTapTracker]）：移动超容差、或按下时有翻页动画在跑都不算点击。
   final ReaderTapTracker _tap = ReaderTapTracker();
+
+  @override
+  void initState() {
+    super.initState();
+    _animChapter = widget.controller.chapterIndex;
+  }
 
   @override
   void dispose() {
@@ -76,13 +90,15 @@ class ReaderPagerState extends State<ReaderPager>
   void _onStatus(AnimationStatus status) {
     if (status != AnimationStatus.completed) return;
     final dir = _dir;
+    // 换章期间跑完的动画：旧页快照已经不属于当前章，提交页码只会把新章推走。
+    final stillSameChapter = widget.controller.chapterIndex == _animChapter;
     _turning = false;
     _from = null;
     _to = null;
     _anim.reset();
     // 动画结束才真正提交页码，动画期间 controller.currentPage 仍是旧页，
     // 因此不用担心两套页码打架。
-    widget.controller.turnPage(dir);
+    if (stillSameChapter) widget.controller.turnPage(dir);
     if (mounted) setState(() {});
   }
 
@@ -137,6 +153,7 @@ class ReaderPagerState extends State<ReaderPager>
     setState(() {
       _dir = dir;
       _turning = true;
+      _animChapter = controller.chapterIndex;
       _from = controller.currentPage;
       _to = target;
     });
@@ -211,6 +228,14 @@ class ReaderPagerState extends State<ReaderPager>
           child: AnimatedBuilder(
             animation: _anim,
             builder: (context, _) {
+              // 动画途中换了章：`_from/_to` 是上一章的页面快照，继续画它们
+              // 就是「菜单显示新章第 1 页、画面却是上一章/新章靠后的页面」。
+              // 这里直接丢弃快照（同时清 `_turning`，动画跑完也不会再提交页码）。
+              if (_turning && controller.chapterIndex != _animChapter) {
+                _turning = false;
+                _from = null;
+                _to = null;
+              }
               if (!_turning || _from == null || _to == null) {
                 final page = controller.currentPage;
                 if (page == null) return const SizedBox.shrink();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/bridge/api.dart';
@@ -7,6 +9,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../core/router/routes.dart';
 import '../../core/widgets/book_cover.dart';
 import '../../core/widgets/copy_links.dart';
+import '../reader/widgets/chapter_row.dart';
 import '../reader/widgets/toc_sheet_scaffold.dart';
 import '../shelf/shelf_api.dart';
 import 'book_edit_dialogs.dart';
@@ -42,6 +45,11 @@ class BookDetailPage extends StatefulWidget {
 class _BookDetailPageState extends State<BookDetailPage> {
   Map<String, dynamic>? _detail;
   List<Map<String, dynamic>> _chapters = const [];
+
+  /// 目录里的「已缓存 / 当前章」标识数据，进入页面时拉一次快照。
+  /// null 表示还在查；查询失败按空集处理（见 ChapterRow 里的 helper）。
+  Set<int>? _cachedChapterIndexes;
+  int? _currentChapterIndex;
 
   bool _loading = true;
   bool _adding = false;
@@ -100,6 +108,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
         _chapters = chapters;
         _loading = false;
       });
+      // 目录标识数据与章节并行加载完再补渲染，不阻塞详情正文出现。
+      unawaited(_loadTocMeta());
     } on LegadoError catch (e) {
       if (!mounted) return;
       setState(() {
@@ -107,6 +117,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
         _loading = false;
       });
     }
+  }
+
+  /// 目录的「已缓存 / 当前章」标识，进入页面时拉一次快照。
+  /// 两个查询互不依赖，并行发出；任一失败都有安全回落（见 chapter_row.dart）。
+  Future<void> _loadTocMeta() async {
+    final cachedFuture = loadCachedChapterIndexes(widget.bookId);
+    final currentFuture = loadCurrentChapterIndex(widget.bookId);
+    final cached = await cachedFuture;
+    final current = await currentFuture;
+    if (!mounted) return;
+    setState(() {
+      _cachedChapterIndexes = cached;
+      _currentChapterIndex = current;
+    });
   }
 
   /// 详情页刷新：对齐原版 `BookInfoActivity.refreshBook` —— 重抓详情 + 目录，
@@ -215,7 +239,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
     return name.isEmpty ? '书籍详情' : name;
   }
 
-  void _toast(String message) => showAppToast(context, message, mounted: mounted);
+  void _toast(String message) =>
+      showAppToast(context, message, mounted: mounted);
 
   /// 编辑书名/作者/封面/简介/分组。
   Future<void> _editBook() async {
@@ -570,60 +595,15 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   Widget _chapterRow(Map<String, dynamic> chapter) {
-    final title = '${chapter['title'] ?? ''}';
     final index = (chapter['index'] as num?)?.toInt() ?? 0;
-    final scheme = Theme.of(context).colorScheme;
-
-    if (chapter['isVolume'] == true) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-        child: Text(
-          title,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: scheme.primary,
-          ),
-        ),
-      );
-    }
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
+    return ChapterRow(
+      chapter: chapter,
+      index: index,
+      style: ChapterRowStyle.detail,
+      current: _currentChapterIndex == index,
+      cachedIndexes: _cachedChapterIndexes ?? const <int>{},
+      isLocalBook: isLocalBookUrl('${_detail?['bookUrl'] ?? ''}'),
       onTap: () => _openReader(index),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13.5),
-              ),
-            ),
-            // 付费 / VIP 标记：来自书源 chapterList 的 isPay / isVip。
-            if (chapter['isPay'] == true)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Icon(
-                  Icons.shopping_cart_outlined,
-                  size: 13,
-                  color: scheme.error,
-                ),
-              )
-            else if (chapter['isVip'] == true)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Icon(
-                  Icons.lock_outline,
-                  size: 13,
-                  color: scheme.outline,
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 

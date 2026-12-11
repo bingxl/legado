@@ -20,6 +20,20 @@ library;
 /// `p.ananas.chaoxing.com` 就是如此，书源里给的直链本身完全正确）。
 /// 这里统一用「图片地址自身的 origin」作 Referer，既能过绝大多数
 /// CDN 的「同源/白名单」校验，又不会把书站 Cookie 泄漏给第三方域名。
+const String _browserUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+/// 同一 Referer 复用同一个 headers 实例。
+///
+/// Flutter 的 `NetworkImage` 用 `Object.hash(url, scale, headers)` 做 ImageCache
+/// 键，而普通 Map 的 hashCode 是身份哈希；每次构建新 Map 会让 `==` 为 true 的
+/// 两个请求落到不同哈希桶，ImageCache 因此判成未命中，列表项滚出再滚入就
+/// 必须重新下载（表现为先显示首字兜底图，再闪出封面）。
+/// 头内容只取决于 Referer，按 Referer 缓存即可，且实例数极少。
+final Map<String, Map<String, String>> _headersByReferer =
+    <String, Map<String, String>>{};
+
 Map<String, String> imageHeaders(String url) {
   final uri = Uri.tryParse(url);
   final host = uri?.host.toLowerCase() ?? '';
@@ -34,12 +48,13 @@ Map<String, String> imageHeaders(String url) {
       ? '${uri.scheme}://${uri.host}/'
       : '';
   final referer = override ?? origin;
-  return <String, String>{
-    'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-    if (referer.isNotEmpty) 'Referer': referer,
-  };
+  return _headersByReferer.putIfAbsent(
+    referer,
+    () => Map.unmodifiable(<String, String>{
+      'User-Agent': _browserUserAgent,
+      if (referer.isNotEmpty) 'Referer': referer,
+    }),
+  );
 }
 
 /// 图床 Referer 白名单覆盖：key 是图床 host 后缀，value 是来源站 Referer。

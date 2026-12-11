@@ -4,7 +4,10 @@ import 'package:legado/features/source/source_utils.dart';
 void main() {
   group('domainOf', () {
     test('取主机名', () {
-      expect(SourceUtils.domainOf('https://www.example.com/a/b?c=1'), 'www.example.com');
+      expect(
+        SourceUtils.domainOf('https://www.example.com/a/b?c=1'),
+        'www.example.com',
+      );
       expect(SourceUtils.domainOf('  https://a.b.c  '), 'a.b.c');
     });
 
@@ -54,7 +57,10 @@ void main() {
     });
 
     test('合法对象通过', () {
-      expect(SourceUtils.checkRawJson('{"bookSourceUrl":"https://a.com"}'), isNull);
+      expect(
+        SourceUtils.checkRawJson('{"bookSourceUrl":"https://a.com"}'),
+        isNull,
+      );
     });
 
     test('数组不是单个书源', () {
@@ -99,6 +105,70 @@ void main() {
     });
   });
 
+  group('复制/粘贴书源', () {
+    test('解析单个书源对象', () {
+      final source = SourceUtils.parseSourceText(
+        '{"bookSourceName":"A","bookSourceUrl":"https://a.com"}',
+      );
+      expect(source?['bookSourceName'], 'A');
+      expect(source?['bookSourceUrl'], 'https://a.com');
+    });
+
+    test('数组取第一个可识别书源', () {
+      final source = SourceUtils.parseSourceText(
+        '[{"other":1},{"bookSourceName":"B","bookSourceUrl":"https://b.com"}]',
+      );
+      expect(source?['bookSourceName'], 'B');
+    });
+
+    test('空内容/非法 JSON/无书源字段返回 null', () {
+      expect(SourceUtils.parseSourceText('  '), isNull);
+      expect(SourceUtils.parseSourceText('{oops'), isNull);
+      expect(SourceUtils.parseSourceText('[]'), isNull);
+      expect(SourceUtils.parseSourceText('{"other":1}'), isNull);
+      // 旧版 `searchUrl` 需要迁移转换，编辑页不静默当成现代书源。
+      expect(SourceUtils.parseSourceText('{"searchUrl":"/search"}'), isNull);
+    });
+
+    test('合成时表单覆盖管理字段并保留规则', () {
+      final text = SourceUtils.composeSourceJson(
+        raw:
+            '{"bookSourceUrl":"https://old.com","bookSourceName":"旧名",'
+            '"ruleSearch":{"bookList":"//li"},'
+            '"enabled":false,"customOrder":1}',
+        name: '新名',
+        group: '分组',
+        url: 'https://new.com',
+        comment: '备注',
+        enabled: true,
+        order: 9,
+      );
+      final map = SourceUtils.parseSourceText(text)!;
+      expect(map['bookSourceUrl'], 'https://new.com');
+      expect(map['bookSourceName'], '新名');
+      expect(map['bookSourceGroup'], '分组');
+      expect(map['bookSourceComment'], '备注');
+      expect(map['enabled'], isTrue);
+      expect(map['customOrder'], 9);
+      expect((map['ruleSearch'] as Map)['bookList'], '//li');
+    });
+
+    test('raw 为空时也能生成草稿对象', () {
+      final text = SourceUtils.composeSourceJson(
+        raw: '',
+        name: '',
+        group: '',
+        url: 'https://a.com',
+        comment: '',
+        enabled: false,
+        order: 0,
+      );
+      final map = SourceUtils.parseSourceText(text)!;
+      expect(map['bookSourceUrl'], 'https://a.com');
+      expect(map['enabled'], isFalse);
+    });
+  });
+
   group('导入结果', () {
     test('汇总计数', () {
       final msg = SourceUtils.importSummary({
@@ -113,10 +183,7 @@ void main() {
     });
 
     test('无失败时不追加失败项', () {
-      expect(
-        SourceUtils.importSummary({'imported': 1}),
-        '新增 1 / 更新 0 / 跳过 0',
-      );
+      expect(SourceUtils.importSummary({'imported': 1}), '新增 1 / 更新 0 / 跳过 0');
     });
 
     test('第一条失败原因', () {
@@ -146,8 +213,14 @@ void main() {
     });
 
     test('阶段排序稳定', () {
-      expect(SourceUtils.stageRank('基本信息'), lessThan(SourceUtils.stageRank('搜索')));
-      expect(SourceUtils.stageRank('正文'), lessThan(SourceUtils.stageRank('其他')));
+      expect(
+        SourceUtils.stageRank('基本信息'),
+        lessThan(SourceUtils.stageRank('搜索')),
+      );
+      expect(
+        SourceUtils.stageRank('正文'),
+        lessThan(SourceUtils.stageRank('其他')),
+      );
       expect(SourceUtils.stageRank('未知'), SourceUtils.stageOrder.length);
     });
 

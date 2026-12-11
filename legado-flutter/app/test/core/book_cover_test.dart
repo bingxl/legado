@@ -38,6 +38,20 @@ void main() {
     });
   });
 
+  test('相同 URL 的封面请求复用同一headers实例，避免缓存键漂移', () {
+    const url = 'https://cdn.example.com/a.jpg';
+    final first = imageHeaders(url);
+    final second = imageHeaders(url);
+
+    expect(identical(first, second), isTrue);
+    // NetworkImage 的 hashCode 直接对 headers 取哈希；普通 Map 的 hashCode
+    // 是身份哈希，实例不同就会让 ImageCache 判成不同图片。
+    expect(
+      NetworkImage(url, headers: first).hashCode,
+      NetworkImage(url, headers: second).hashCode,
+    );
+  });
+
   testWidgets('没有可用封面时用书名首字兜底', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
