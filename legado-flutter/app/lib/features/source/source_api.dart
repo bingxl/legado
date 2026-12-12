@@ -100,6 +100,26 @@ class SourceApi {
     return asStringMap(data);
   }
 
+  /// 多文件导入：`texts` 与 `labels`（文件名）同序。
+  ///
+  /// 一次 RPC、内核一次事务 —— 逐文件调 [importText] 会各开事务并各自重排，
+  /// 而且中途失败会留下半批数据。单个文件读失败由调用方在 `labels` 里兜底说明。
+  static Future<Map<String, dynamic>> importFiles(
+    List<String> texts, {
+    List<String> labels = const [],
+    bool overwrite = true,
+  }) async {
+    final encoded = [
+      for (final text in texts) base64Encode(utf8.encode(text)),
+    ];
+    final data = await _c.call('Source.ImportFiles', [
+      encoded,
+      overwrite,
+      labels,
+    ]);
+    return asStringMap(data);
+  }
+
   static Future<Map<String, dynamic>> importFromUrl(
     String url, {
     bool overwrite = true,

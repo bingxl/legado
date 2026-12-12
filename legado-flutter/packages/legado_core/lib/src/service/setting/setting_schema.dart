@@ -411,6 +411,33 @@ const SettingsSchema defaultSettingsSchema = SettingsSchema(
       ],
     ),
     SettingSection(
+      key: 'network',
+      page: 'general',
+      title: '网络',
+      desc: '代理作用于书源请求与应用内的图片；内置浏览器由系统网络栈接管，不受此项影响',
+      items: <SettingItem>[
+        SettingItem(
+          key: 'network.proxyMode',
+          kind: SettingKind.select,
+          title: '代理模式',
+          desc: '跟随系统时每次启动自动检测一次，系统未设代理就等同直连',
+          defaultValue: 'system',
+          options: <SettingOption>[
+            SettingOption(value: 'system', label: '跟随系统'),
+            SettingOption(value: 'manual', label: '手动设置'),
+            SettingOption(value: 'none', label: '不使用代理'),
+          ],
+        ),
+        SettingItem(
+          key: 'network.proxyUrl',
+          kind: SettingKind.text,
+          title: '代理地址',
+          desc: '仅手动模式生效，如 127.0.0.1:7890 或 http://127.0.0.1:7890；留空等于不使用代理。不支持 SOCKS 与代理认证',
+          defaultValue: '',
+        ),
+      ],
+    ),
+    SettingSection(
       key: 'search',
       page: 'search',
       title: '搜索',

@@ -317,7 +317,6 @@ class LegadoHttpClient {
     RateLimiter? limiter,
     ChallengeHandler? onChallenge,
     ChallengeState? challengeState,
-    bool useSystemProxy = false,
     this.timeout = const Duration(seconds: 60),
     Map<String, String>? defaultHeaders,
     this.logging = false,
@@ -334,7 +333,7 @@ class LegadoHttpClient {
          ...?defaultHeaders?.map((k, v) => MapEntry(k.toLowerCase(), v)),
        },
        _ownsClient = client == null && ownsClient,
-       _client = client ?? _createClient(useSystemProxy) {
+       _client = client ?? _createClient() {
     guard = CloudflareGuard(
       store: store,
       // 显式处理器优先；没有时由 guard 在每次调用时去宿主注册表取
@@ -766,42 +765,16 @@ class LegadoHttpClient {
     return out;
   }
 
-  static http.Client _createClient(bool useSystemProxy) {
+  /// 建底层连接池。
+  ///
+  /// **代理不在这里装**：全局 `HttpOverrides`（见 `proxy.dart`）已经接管所有
+  /// `dart:io` HttpClient，这里再设一次会变成两套真值，且图片链路吃不到。
+  /// 曾经有个 `useSystemProxy` 参数做这件事，因为 7 个调用点都没传而从未生效。
+  static http.Client _createClient() {
     final io = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 15);
-    if (useSystemProxy) {
-      final httpProxy = _envProxy('HTTP_PROXY', 'http_proxy');
-      final httpsProxy = _envProxy('HTTPS_PROXY', 'https_proxy');
-      if (httpProxy != null || httpsProxy != null) {
-        io.findProxy = (uri) {
-          final raw = uri.scheme == 'https'
-              ? (httpsProxy ?? httpProxy)
-              : (httpProxy ?? httpsProxy);
-          return _toFindProxy(raw);
-        };
-      }
-    }
     return IOClient(io);
-  }
-
-  static String? _envProxy(String upper, String lower) {
-    final v = Platform.environment[upper] ?? Platform.environment[lower];
-    if (v == null || v.trim().isEmpty) return null;
-    return v.trim();
-  }
-
-  /// `http://127.0.0.1:7890` → `PROXY 127.0.0.1:7890`。
-  static String _toFindProxy(String? raw) {
-    if (raw == null || raw.isEmpty) return 'DIRECT';
-    var s = raw;
-    final schemeIdx = s.indexOf('://');
-    if (schemeIdx >= 0) s = s.substring(schemeIdx + 3);
-    s = s.replaceAll(RegExp(r'/+$'), '');
-    final at = s.lastIndexOf('@');
-    if (at >= 0) s = s.substring(at + 1);
-    if (s.isEmpty) return 'DIRECT';
-    return 'PROXY $s';
   }
 
   static _Resolved _fromText(Uri uri, String text) {

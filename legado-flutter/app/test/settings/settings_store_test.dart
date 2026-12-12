@@ -97,12 +97,17 @@ void main() {
     expect(store.values.length, core.current.length);
 
     final general = store.sectionsForPage('general');
-    expect(general.length, 2);
+    expect(general.length, 3);
     expect(general.first.items.single.key, 'general.promptAddToShelf');
     // 自动缓存的三个开关由内核直接读，UI 只负责渲染。
     expect(
-      general.last.items.map((item) => item.key),
+      general[1].items.map((item) => item.key),
       <String>['cache.autoCache', 'cache.preDownloadNum', 'cache.expireDays'],
+    );
+    // 网络分组：模式与地址，默认跟随系统。
+    expect(
+      general.last.items.map((item) => item.key),
+      <String>['network.proxyMode', 'network.proxyUrl'],
     );
   });
 

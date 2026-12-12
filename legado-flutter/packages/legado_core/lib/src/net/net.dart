@@ -37,8 +37,10 @@ export 'http_client.dart'
         parseContentRangeTotal,
         sanitizeUri,
         splitSetCookieHeader;
+export 'proxy.dart';
 export 'rate_limiter.dart';
 export 'source_rate_gate.dart';
+export 'system_proxy.dart';
 
 /// 面向业务的门面：把 cookie / 限流 / 反爬 / 编码几件事组装好。
 ///
@@ -50,7 +52,6 @@ class NetClient {
     RateLimiter? limiter,
     ChallengeHandler? onChallenge,
     ChallengeState? challengeState,
-    bool useSystemProxy = false,
     Duration timeout = const Duration(seconds: 60),
     Map<String, String>? defaultHeaders,
     bool logging = false,
@@ -62,7 +63,6 @@ class NetClient {
            limiter: limiter,
            onChallenge: onChallenge,
            challengeState: challengeState,
-           useSystemProxy: useSystemProxy,
            timeout: timeout,
            defaultHeaders: defaultHeaders,
            logging: logging,

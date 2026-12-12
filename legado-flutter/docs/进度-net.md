@@ -131,8 +131,13 @@ net.cookies.fromJson(jsonDecode(row) as Map<String, Object?>);  // 合并，不�
 
 ## 六、已知缺陷
 
-- 代理只认 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量，且 `useSystemProxy` 默认 **false**。
-  Windows 系统代理（注册表 / PAC）读不到，需要 App 侧显式传 `useSystemProxy: true` 或自行注入。
+- 代理（2026-12-12 已实现）：`ProxyRegistry` + 安装 `HttpOverrides.global` 统一接管，
+  内核 HTTP 与 App 的 `Image.network` 共用一份配置；设置页三态
+  `network.proxyMode`（`system`/`manual`/`none`）+ `network.proxyUrl`。
+  系统检测：Windows 读 `Internet Settings` 注册表（`ProxyEnable` 与 `ProxyServer` 都看）、
+  其它桌面读 `https_proxy`/`http_proxy`/`all_proxy`、Android 走平台通道（`ProxySelector`）。
+  **仍不支持**：SOCKS（`findProxy` 只有 HTTP CONNECT）、代理认证（407 无人处理）、
+  PAC 脚本；WebView 走系统网络栈，不吃这套配置。
 - `maxRedirects` 超限时返回最后一个 3xx 响应而不是抛异常（与原版 OkHttp 行为不同，
   但更利于书源容错——很多站点会返回 302 到登录页）。
 - 超时后底层 socket 不会被取消（Dart 的 `Future.timeout` 只是不再等待），

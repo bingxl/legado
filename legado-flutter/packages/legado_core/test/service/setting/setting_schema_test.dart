@@ -53,8 +53,8 @@ void main() {
   });
 
   group('结构完整性', () {
-    test('7 个分组按页面分布', () {
-      expect(schema.sections.length, 7);
+    test('8 个分组按页面分布', () {
+      expect(schema.sections.length, 8);
       expect(
         schema.sectionsForPage('read').map((section) => section.key),
         <String>['typography', 'paging', 'readAloud'],
@@ -62,12 +62,12 @@ void main() {
       expect(schema.sectionsForPage('theme').single.key, 'background');
       expect(
         schema.sectionsForPage('general').map((section) => section.key),
-        <String>['behavior', 'cache'],
+        <String>['behavior', 'cache', 'network'],
       );
     });
 
-    test('共 19 个设置项，key 全局唯一', () {
-      expect(items.length, 19);
+    test('共 21 个设置项，key 全局唯一', () {
+      expect(items.length, 21);
       expect(items.map((item) => item.key).toSet().length, items.length);
       for (final item in items) {
         expect(schema.itemByKey(item.key), same(item));

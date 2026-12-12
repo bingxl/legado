@@ -87,6 +87,20 @@ class SourceModule extends CoreModule {
       params: const ['dataBase64 string', 'overwrite bool'],
     );
     registry.method(
+      'Source.ImportFiles',
+      (args) async => (await service.importManyBase64(
+        asTextList(arg(args, 0)),
+        asBool(arg(args, 1)),
+        asTextList(arg(args, 2)),
+      )).toJson(),
+      params: const [
+        'dataBase64List string[]',
+        'overwrite bool',
+        'labels string[]',
+      ],
+      doc: '多文件导入：一次事务；labels 与数据同序，仅用于失败项兜底命名',
+    );
+    registry.method(
       'Source.ImportFromURL',
       (args) async => (await service.importFromURL(
         asText(arg(args, 0)),

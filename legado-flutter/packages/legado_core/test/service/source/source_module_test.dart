@@ -93,6 +93,7 @@ void main() {
         'Source.Delete',
         'Source.SetEnabled',
         'Source.Import',
+        'Source.ImportFiles',
         'Source.ImportFromURL',
         'Source.Export',
         'Source.Validate',
@@ -181,6 +182,33 @@ void main() {
     final items = jsonDecode(utf8.decode(base64Decode(exported))) as List;
     expect(items, hasLength(1));
     expect((items.first as Map)['bookSourceUrl'], 'https://example.test/imp');
+  });
+
+  test('多文件导入：一次调用合并落库，失败项带文件名', () async {
+    String enc(String text) => base64Encode(utf8.encode(text));
+    final result = await callMap('Source.ImportFiles', [
+      [
+        enc(jsonEncode([jsonDecode(rawOf('https://example.test/m1'))])),
+        enc(jsonEncode([jsonDecode(rawOf('https://example.test/m2'))])),
+        enc('{坏}'),
+      ],
+      false,
+      ['a.json', 'b.json', 'c.json'],
+    ]);
+
+    expect(result['imported'], 2);
+    final failures = result['failures'] as List;
+    expect(failures, hasLength(1));
+    expect((failures.single as Map)['name'], 'c.json');
+
+    // labels 缺省时按序号兜底，且不影响前两段。
+    final noLabels = await callMap('Source.ImportFiles', [
+      [enc(jsonEncode([jsonDecode(rawOf('https://example.test/m3'))])), enc('')],
+      false,
+      const <String>[],
+    ]);
+    expect(noLabels['imported'], 1);
+    expect(((noLabels['failures'] as List).single as Map)['name'], '第 2 个文件');
   });
 
   test('分组：新增/改名/添加/移除/删除', () async {

@@ -1,6 +1,7 @@
 import '../../kernel/errors.dart';
 import '../../kernel/module.dart';
 import '../../kernel/registry.dart';
+import '../../net/proxy.dart';
 import '../../store/store.dart';
 import 'dao_settings_storage.dart';
 import 'setting_schema.dart';
@@ -59,7 +60,13 @@ class SettingsModule extends CoreModule {
 
     registry.method(
       'Settings.Update',
-      (args) async => service.update(_toStringMap(_arg(args, 0))),
+      (args) async {
+        final values = await service.update(_toStringMap(_arg(args, 0)));
+        // 代理是唯一「改完必须立刻作用于网络层」的设置项：不同步的话，
+        // 用户切到手动代理后还要重启 App 才生效，与设置页的即时反馈相悖。
+        _applyProxy(values);
+        return values;
+      },
       params: const ['patch map'],
       doc: '增量保存，返回保存后的全量；patch 为 null 报 INVALID_ARGUMENT',
     );
@@ -76,6 +83,20 @@ class SettingsModule extends CoreModule {
       (args) async => service.reader().toJson(),
       doc: '强类型阅读配置；解析失败静默退回默认值，永不抛错',
     );
+
+    registry.method(
+      'Settings.SystemProxy',
+      (args) async {
+        if (_arg(args, 0) == true) await ProxyRegistry.refreshSystem();
+        return ProxyRegistry.status();
+      },
+      params: const ['refresh bool'],
+      doc: '代理状态快照（模式 / 系统检测结果 / 实际生效端点）；refresh=true 先重新检测',
+    );
+
+    // 启动即按已存配置生效。默认模式是 system，所以这里必然触发一次系统探测；
+    // 探测是异步的，不阻塞启动 —— 探测完成前所有请求按直连走。
+    _applyProxy(service.values());
   }
 
   @override
@@ -86,6 +107,17 @@ class SettingsModule extends CoreModule {
 
 Object? _arg(List<Object?> args, int index) =>
     index < args.length ? args[index] : null;
+
+/// 把设置值同步给网络层。
+///
+/// 放在模块层而不是 `SettingsService`：service 是纯业务，不该知道网络层的存在；
+/// 而且「哪几个 key 影响网络」属于装配知识，改配置项时只改这里。
+void _applyProxy(Map<String, String> values) {
+  ProxyRegistry.applyFromSetting(
+    values['network.proxyMode'],
+    values['network.proxyUrl'],
+  );
+}
 
 /// 把信封里的 JSON Map 收敛成 `Map<String,String>`。
 ///

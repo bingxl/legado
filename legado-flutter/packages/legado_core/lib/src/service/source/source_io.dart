@@ -6,6 +6,9 @@ import '../../store/database.dart';
 import '../../store/store.dart';
 
 /// 导入失败的一条记录。
+///
+/// [name] 是书源名；解析阶段就拿不到书源名时（整份 JSON 坏掉、数组项不是对象），
+/// 多文件导入会用**来源文件名**兜底，这样 UI 能直接说清是哪个文件出的错。
 class ImportFailure {
   const ImportFailure({this.name = '', this.url = '', required this.reason});
 
@@ -185,7 +188,7 @@ class SourceIoService {
     return importText(utf8.decode(bytes, allowMalformed: true), overwrite: overwrite);
   }
 
-  /// 导入书源文本。
+  /// 导入书源文本（单段）。
   ///
   /// 支持：
   /// 1. 单个书源对象 `{...}`
@@ -200,39 +203,140 @@ class SourceIoService {
   Future<SourceImportResult> importText(
     String text, {
     bool overwrite = false,
-  }) async {
-    final trimmed = _stripBomAndLeadingComments(text).trim();
-    if (trimmed.isEmpty) {
-      return const SourceImportResult(
-        failures: [ImportFailure(reason: '输入为空')],
-      );
-    }
+  }) =>
+      importManyTexts(<String>[text], overwrite: overwrite);
 
+  /// 契约入口：多段 base64 文本一次导入（「从文件导入」多选场景）。
+  ///
+  /// 单段解码失败只记一条 [ImportFailure]，不影响其余文件。
+  Future<SourceImportResult> importManyBase64(
+    List<String> dataList, {
+    bool overwrite = false,
+    List<String> labels = const [],
+  }) async {
+    final texts = <String>[];
+    final keptLabels = <String>[];
+    final failures = <ImportFailure>[];
+    for (var i = 0; i < dataList.length; i++) {
+      final raw = i < labels.length ? labels[i].trim() : '';
+      final label = raw.isEmpty ? '第 ${i + 1} 个文件' : raw;
+      List<int> bytes;
+      try {
+        bytes = base64Decode(dataList[i].trim());
+      } catch (e) {
+        failures.add(ImportFailure(name: label, reason: 'base64 解码失败: $e'));
+        continue;
+      }
+      texts.add(utf8.decode(bytes, allowMalformed: true));
+      keptLabels.add(label);
+    }
+    if (texts.isEmpty) return SourceImportResult(failures: failures);
+
+    final merged = await importManyTexts(
+      texts,
+      overwrite: overwrite,
+      labels: keptLabels,
+    );
+    return SourceImportResult(
+      imported: merged.imported,
+      updated: merged.updated,
+      skipped: merged.skipped,
+      sources: merged.sources,
+      failures: [...failures, ...merged.failures],
+    );
+  }
+
+  /// 多段文本一次导入，形态与 [importText] 相同，每段独立解析。
+  ///
+  /// 为什么合并成一次而不是循环调 [importText]：
+  /// 每个文件各开一个事务、各自重排 `customOrder`，几十个文件时明显变慢；
+  /// 且某一段解析失败不该阻止其他段落库（所以解析阶段先收集、再统一写）。
+  ///
+  /// [labels] 与 [texts] 同序。它只用于兜底命名：某段解析出的条目本身没有
+  /// 书源名时，[ImportFailure.name] 填该段的标签（通常是文件名），
+  /// UI 才能直接说清是哪个文件出错。
+  Future<SourceImportResult> importManyTexts(
+    List<String> texts, {
+    bool overwrite = false,
+    List<String> labels = const [],
+  }) async {
     final maps = <Map<String, Object?>>[];
     final failures = <ImportFailure>[];
     var lineSkipped = 0;
+    for (var i = 0; i < texts.length; i++) {
+      // 单段时不需要标签（粘贴导入不该报「第 1 个文件」）；
+      // 多段又没给文件名时按序号兜底，UI 才说得清是哪一段出错。
+      final raw = i < labels.length ? labels[i].trim() : '';
+      final label = raw.isEmpty && texts.length > 1 ? '第 ${i + 1} 个文件' : raw;
+      lineSkipped += _parseInto(texts[i], maps, failures, sourceLabel: label);
+    }
+    // 一条书源都没解析出来、也没有任何错误、并且连订阅 URL 都没跳到：
+    // 说明输入里根本没有可导入内容（空数组、空对象）。
+    // 全 URL 的订阅清单不算这种情况 —— 它按 `skipped` 正常返回。
+    if (maps.isEmpty && failures.isEmpty && lineSkipped == 0) {
+      return const SourceImportResult(
+        failures: [ImportFailure(reason: '没有找到任何书源')],
+      );
+    }
+    return _persist(
+      maps,
+      overwrite: overwrite,
+      lineSkipped: lineSkipped,
+      failures: failures,
+    );
+  }
 
-    final first = trimmed.codeUnitAt(0);
-    final isJson = first == 0x7B /* { */ || first == 0x5B /* [ */;
-    if (isJson) {
-      Object? decoded;
-      try {
-        decoded = jsonDecode(_lenientJson(trimmed));
-      } on FormatException catch (e) {
-        return SourceImportResult(
-          failures: [ImportFailure(reason: 'JSON 解析失败: ${e.message}')],
-        );
-      }
-      _collectSources(decoded, maps, failures);
-      if (maps.isEmpty && failures.isEmpty) {
-        return const SourceImportResult(
-          failures: [ImportFailure(reason: '没有找到任何书源')],
-        );
-      }
+  /// 解析一段文本：书源 map 追加进 [out]，错误追加进 [failures]。
+  ///
+  /// 返回被跳过的订阅 URL 行数。[sourceLabel] 见 [importManyTexts]。
+  int _parseInto(
+    String text,
+    List<Map<String, Object?>> out,
+    List<ImportFailure> failures, {
+    String sourceLabel = '',
+  }) {
+    final local = <ImportFailure>[];
+    final trimmed = _stripBomAndLeadingComments(text).trim();
+    var skipped = 0;
+
+    if (trimmed.isEmpty) {
+      local.add(const ImportFailure(reason: '输入为空'));
     } else {
-      lineSkipped = _collectFromLines(trimmed, failures);
+      final first = trimmed.codeUnitAt(0);
+      if (first == 0x7B /* { */ || first == 0x5B /* [ */) {
+        Object? decoded;
+        try {
+          decoded = jsonDecode(_lenientJson(trimmed));
+        } on FormatException catch (e) {
+          local.add(ImportFailure(reason: 'JSON 解析失败: ${e.message}'));
+        }
+        if (decoded != null) _collectSources(decoded, out, local);
+      } else {
+        skipped = _collectFromLines(trimmed, local);
+      }
     }
 
+    for (final failure in local) {
+      failures.add(
+        sourceLabel.isEmpty || failure.name.isNotEmpty
+            ? failure
+            : ImportFailure(
+                name: sourceLabel,
+                url: failure.url,
+                reason: failure.reason,
+              ),
+      );
+    }
+    return skipped;
+  }
+
+  /// 把解析出的书源落库，整批一个事务。
+  SourceImportResult _persist(
+    List<Map<String, Object?>> maps, {
+    required bool overwrite,
+    required int lineSkipped,
+    required List<ImportFailure> failures,
+  }) {
     var imported = 0;
     var updated = 0;
     var skipped = 0;

@@ -1010,12 +1010,15 @@ class _SourceListPageState extends State<SourceListPage> {
     await _runImport(() => SourceApi.importFromUrl(url, overwrite: overwrite));
   }
 
-  /// 从本地文件导入：文件选择器只负责拿到文本，去重/落库仍走 core。
+  /// 从本地文件导入，支持一次选多个文件。
+  ///
+  /// 选择器只负责拿文本，去重/落库仍走 core。多选时**读取成功的内容一次提交**
+  /// （内核一次事务），读失败的文件单独计数并跳过 —— 一个坏文件不该拖垮整批。
   Future<void> _importFromFile() async {
     List<PlatformFile> picked;
     try {
       picked = await FilePicker.pickFiles(
-        dialogTitle: '选择书源 JSON 文件',
+        dialogTitle: '选择书源 JSON 文件（可多选）',
         type: FileType.custom,
         allowedExtensions: const ['json', 'txt'],
       );
@@ -1025,60 +1028,110 @@ class _SourceListPageState extends State<SourceListPage> {
     }
     if (!mounted || picked.isEmpty) return;
 
-    final file = picked.first;
-    String text;
-    try {
-      // Android 的 content:// 没有可读 path；file_picker 统一封装成 readAsBytes。
-      text = utf8.decode(await file.readAsBytes(), allowMalformed: true);
-    } catch (e) {
-      _snack('读取文件失败: $e');
-      return;
-    }
-    if (text.trim().isEmpty) {
-      _snack('文件内容为空');
-      return;
+    final texts = <String>[];
+    final labels = <String>[];
+    final unreadable = <String>[];
+    for (final file in picked) {
+      try {
+        // Android 的 content:// 没有可读 path；file_picker 统一封装成 readAsBytes。
+        final text = utf8.decode(await file.readAsBytes(), allowMalformed: true);
+        if (text.trim().isEmpty) {
+          unreadable.add('${file.name}（内容为空）');
+          continue;
+        }
+        texts.add(text);
+        labels.add(file.name);
+      } catch (e) {
+        unreadable.add('${file.name}（$e）');
+      }
     }
     if (!mounted) return;
+    if (texts.isEmpty) {
+      _snack('没有可导入的内容：${unreadable.join('、')}');
+      return;
+    }
 
     var overwrite = true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('导入书源文件'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                file.name,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+        builder: (ctx, setLocal) {
+          final scheme = Theme.of(ctx).colorScheme;
+          return AlertDialog(
+            title: const Text('导入书源文件'),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    labels.length == 1 ? labels.single : '共 ${labels.length} 个文件',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (labels.length > 1) ...[
+                    const SizedBox(height: 4),
+                    for (final name in labels.take(5))
+                      Text(
+                        '· $name',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    if (labels.length > 5)
+                      Text(
+                        '…等 ${labels.length} 个文件',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                  if (unreadable.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '${unreadable.length} 个文件读取失败，已跳过：${unreadable.first}',
+                      style: TextStyle(fontSize: 12, color: scheme.error),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: overwrite,
+                    onChanged: (v) => setLocal(() => overwrite = v),
+                    title: const Text('覆盖同地址书源'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: overwrite,
-                onChanged: (v) => setLocal(() => overwrite = v),
-                title: const Text('覆盖同地址书源'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('导入'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     if (ok != true) return;
-    await _runImport(() => SourceApi.importText(text, overwrite: overwrite));
+    await _runImport(
+      () => SourceApi.importFiles(
+        texts,
+        labels: labels,
+        overwrite: overwrite,
+      ),
+    );
   }
 
   /// 执行导入并展示汇总结果。

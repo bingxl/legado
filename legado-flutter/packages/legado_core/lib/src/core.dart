@@ -3,6 +3,7 @@ import 'kernel/errors.dart';
 import 'kernel/module.dart';
 import 'kernel/registry.dart';
 import 'modules/modules.dart';
+import 'net/proxy.dart';
 
 /// 内核唯一入口。
 ///
@@ -40,6 +41,11 @@ class LegadoCore {
 
     final ctx = LegadoContext(homeDir: homeDir, version: version, host: host);
     _ctx = ctx;
+
+    // 代理必须早于任何 HttpClient 创建：这里在全量 migrate 之前，也就早于
+    // 所有 service 构造与 App 的第一张封面图。装的是 HttpOverrides.global，
+    // 因此内核 HTTP 与 UI 的 Image.network 共用同一份代理配置。
+    ProxyRegistry.install();
 
     final modules = buildModules();
     _modules

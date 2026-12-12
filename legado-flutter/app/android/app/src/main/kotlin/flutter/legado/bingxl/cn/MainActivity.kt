@@ -15,6 +15,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.URI
 import java.util.concurrent.Executors
 
 /// Flutter 宿主。内核是纯 Dart，这里只放「内核做不了」的平台能力：
@@ -23,6 +27,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
   companion object {
     private const val CHANNEL = "flutter.legado/pdf"
+    private const val PROXY_CHANNEL = "flutter.legado/proxy"
     private const val TTS_SERVICE_CHANNEL = "flutter.legado/tts_service"
     private const val TTS_EVENTS_CHANNEL = "flutter.legado/tts_service_events"
     private const val NOTIFICATION_PERMISSION_REQUEST = 2001
@@ -46,6 +51,7 @@ class MainActivity : FlutterActivity() {
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
     configureTtsServiceChannel(flutterEngine)
+    configureProxyChannel(flutterEngine)
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
       .setMethodCallHandler { call, result ->
         when (call.method) {
@@ -151,6 +157,42 @@ class MainActivity : FlutterActivity() {
         else -> result.notImplemented()
       }
     }
+  }
+
+  /// 系统代理：Android 把代理配置放在 ConnectivityManager 里（Wi-Fi 设置），
+  /// 进程只能通过 `ProxySelector.getDefault()` 读到，Dart 侧够不到。
+  ///
+  /// 只回报 HTTP 代理：内核的 `findProxy` 走 HTTP CONNECT，SOCKS 用不上，
+  /// 报一个 SOCKS 地址会让所有请求以看不出原因的方式失败，不如当作没配代理。
+  private fun configureProxyChannel(flutterEngine: FlutterEngine) {
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PROXY_CHANNEL)
+      .setMethodCallHandler { call, result ->
+        when (call.method) {
+          "systemProxy" -> {
+            try {
+              result.success(readSystemProxy())
+            } catch (e: Exception) {
+              result.error("PROXY_ERROR", e.message, null)
+            }
+          }
+
+          else -> result.notImplemented()
+        }
+      }
+  }
+
+  private fun readSystemProxy(): String? {
+    val selector = ProxySelector.getDefault() ?: return null
+    // 探针地址只用来问「当前网络走不走代理」，不会真的发起连接。
+    val info = selector.select(URI("https://example.com")).firstOrNull() ?: return null
+    if (info == Proxy.NO_PROXY || info.type() == Proxy.Type.SOCKS) return null
+    // `Proxy.address()` 的静态类型是 SocketAddress，只有 InetSocketAddress 才有 host/port。
+    val address = info.address() as? InetSocketAddress ?: return null
+    val host = address.hostString ?: return null
+    val port = address.port
+    if (port <= 0) return null
+    // IPv6 必须带方括号，否则下游按「最后一个冒号」切端口会把地址切断。
+    return if (host.contains(':')) "[$host]:$port" else "$host:$port"
   }
 
   private fun requestNotificationPermissionIfNeeded() {

@@ -3,6 +3,8 @@
   "cache.expireDays": "2",
   "cache.preDownloadNum": "10",
   "general.promptAddToShelf": "false",
+  "network.proxyMode": "system",
+  "network.proxyUrl": "",
   "reader.fontSize": "20",
   "reader.indentFirstLine": "true",
   "reader.lineHeight": "1.8",

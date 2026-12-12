@@ -41,6 +41,15 @@ List<int> asIntList(Object? raw) {
   return [for (final item in raw) asInt(item)];
 }
 
+/// 字符串数组：跨宿主信封里可能是任意可转文本的值（数字/布尔）。
+List<String> asTextList(Object? raw) {
+  if (raw == null) return const <String>[];
+  if (raw is! List) {
+    throw LegadoException(ErrorCode.invalid, '需要字符串数组，收到 ${raw.runtimeType}');
+  }
+  return [for (final item in raw) asText(item)];
+}
+
 bool asBool(Object? raw) {
   if (raw == null) return false;
   if (raw is bool) return raw;

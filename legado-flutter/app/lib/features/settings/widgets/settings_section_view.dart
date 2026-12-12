@@ -14,6 +14,8 @@ class SettingsSectionView extends StatelessWidget {
     required this.section,
     required this.store,
     this.itemBuilder,
+    this.isItemVisible,
+    this.footer,
   });
 
   final SettingsSection section;
@@ -22,13 +24,26 @@ class SettingsSectionView extends StatelessWidget {
   /// 返回非 null 时覆盖默认控件，用于把某个 key 特化（例如 reader.theme）。
   final Widget? Function(SettingsItem item)? itemBuilder;
 
+  /// 按项决定是否显示。null = 全部显示。
+  ///
+  /// 用于「手动模式才显示代理地址」这类联动：隐藏靠不渲染，**不能**靠
+  /// `SizedBox.shrink()` 顶替 —— 那样分组里会留下一条孤立的 Divider。
+  final bool Function(SettingsItem item)? isItemVisible;
+
+  /// 分组卡片下方的补充内容（例如代理的实时状态）。
+  final Widget? footer;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final desc = section.desc;
+    final visible = <SettingsItem>[
+      for (final item in section.items)
+        if (isItemVisible?.call(item) ?? true) item,
+    ];
     final children = <Widget>[];
-    for (var i = 0; i < section.items.length; i++) {
-      final item = section.items[i];
+    for (var i = 0; i < visible.length; i++) {
+      final item = visible[i];
       final custom = itemBuilder?.call(item);
       final raw = store.values[item.key] ?? item.defaultRaw;
       children.add(
@@ -40,7 +55,7 @@ class SettingsSectionView extends StatelessWidget {
               onChanged: (value) => store.setValue(item.key, value),
             ),
       );
-      if (i < section.items.length - 1) {
+      if (i < visible.length - 1) {
         children.add(const Divider(height: 0.6, indent: 16, endIndent: 16));
       }
     }
@@ -77,7 +92,7 @@ class SettingsSectionView extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             child: Column(children: children),
           ),
-        ],
+          ?footer,        ],
       ),
     );
   }

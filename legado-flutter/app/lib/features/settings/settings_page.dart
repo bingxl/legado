@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/router/routes.dart';
+import 'settings_models.dart';
 import 'settings_store.dart';
+import 'widgets/proxy_status_tile.dart';
 import 'widgets/settings_section_view.dart';
 import 'widgets/settings_status_body.dart';
 
@@ -38,7 +40,7 @@ class SettingsPage extends StatelessWidget {
             ),
             const Divider(height: 0.6),
             for (final section in store.sectionsForPage('general'))
-              SettingsSectionView(section: section, store: store),
+              _sectionView(section, store),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
               child: _ResetButton(store: store),
@@ -46,6 +48,22 @@ class SettingsPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  /// 通用分组里只有「网络」需要特化：手动模式才显示地址框，并在分组下方挂
+  /// 一条实时状态（系统检测到什么 / 现在实际走哪）。其余分组照 Schema 渲染。
+  Widget _sectionView(SettingsSection section, SettingsStore store) {
+    if (section.key != 'network') {
+      return SettingsSectionView(section: section, store: store);
+    }
+    return SettingsSectionView(
+      section: section,
+      store: store,
+      isItemVisible: (item) =>
+          item.key != 'network.proxyUrl' ||
+          store.values['network.proxyMode'] == 'manual',
+      footer: ProxyStatusTile(store: store),
     );
   }
 }

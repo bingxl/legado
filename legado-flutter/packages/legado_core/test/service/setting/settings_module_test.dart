@@ -207,6 +207,7 @@ void main() {
         'Settings.Reader',
         'Settings.Reset',
         'Settings.Schema',
+        'Settings.SystemProxy',
         'Settings.Update',
         'Settings.Values',
       ]);

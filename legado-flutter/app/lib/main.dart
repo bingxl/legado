@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'core/bridge/legado_client.dart';
 import 'core/host/verification_host.dart';
 import 'core/input/app_back.dart';
+import 'core/net/system_proxy_platform.dart';
 import 'core/router/navigator.dart';
 import 'core/router/routes.dart';
 import 'core/theme/app_theme.dart';
@@ -38,6 +39,10 @@ import 'features/tools/record_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 系统代理必须先于内核初始化注入：内核 init 会装 HttpOverrides 并立刻
+  // 探测一次代理，晚一步就会「启动瞬间走直连」。桌面端这里是空操作。
+  SystemProxyPlatform.install();
 
   // Android 上朗读需要前台服务保活；提前建好播放器并订阅通知栏事件，
   // 避免用户点通知栏按钮时 EventChannel 还没人监听。

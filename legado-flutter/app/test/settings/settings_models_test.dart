@@ -17,14 +17,14 @@ void main() {
     test('版本、页面与分组数量与 fixture 一致', () {
       expect(schema.version, 3);
       expect(schema.pages, <String>['read', 'theme', 'general', 'search']);
-      expect(schema.sections.length, 7);
+      expect(schema.sections.length, 8);
       expect(
         schema.sectionsForPage('read').map((section) => section.key),
         <String>['typography', 'paging', 'readAloud'],
       );
       expect(
         schema.sectionsForPage('general').map((section) => section.key),
-        <String>['behavior', 'cache'],
+        <String>['behavior', 'cache', 'network'],
       );
       // 未知页面返回空列表，页面渲染成空态而不是抛异常。
       expect(schema.sectionsForPage('nope'), isEmpty);

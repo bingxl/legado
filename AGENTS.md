@@ -162,6 +162,15 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   （粘贴头在书源层内部最高）→ ④请求处声明（URL 尾部 `,{"headers":…}` / `java.get/post` 显式参数）。
   合并实现只有 `LegadoHttpClient._buildHeaders`（`{..._defaultHeaders}` → `given` 逐项小写覆盖）
   与 `parseImageUrl(baseHeaders:)` 两处，**必须大小写不敏感**。
+- **网络代理只有一个生效点**：内核 `ProxyRegistry` 装到 `HttpOverrides.global`
+  （`legado_core/lib/src/net/proxy.dart`），**不要**在 `NetClient` / `LegadoHttpClient` 上加代理
+  参数——内核有 7 处各自 `new NetClient()`，走构造参数既改不全，也做不到"改设置即时生效"
+  （历史上有个 `useSystemProxy` 参数，因为没人传而从未生效，已删）。
+  ①`findProxy` 是每次建连回调的**同步**函数，只能读缓存，所以系统代理只在启动与切到
+  "跟随系统"时各探一次（`ProxyRegistry.refreshSystem`）；②探测分平台：Windows 读
+  `Internet Settings` 注册表（`ProxyEnable` 与 `ProxyServer` 都要看）、其它桌面读环境变量、
+  Android 走宿主注入的通道（`ProxySelector`，纯 Dart 够不到）；③边界：**WebView 走系统网络栈，
+  不吃这套配置**；`dart:io` 的 `findProxy` 只支持 HTTP CONNECT，**SOCKS 与代理认证一律不支持**。
 - **WebView 回导的内容不是一层，按三类分别落位**（网页登录/过验证之后）：
   `cookie` → `CookieStore`，不参与覆盖链，在 `_buildHeaders` 末尾 `mergeCookieHeaders(显式, store)`
   合并且**同名显式优先**（导入时会 `removeAll` 整站 + 删粘贴头的 `Cookie` 行，避免旧会话顶掉新登录态）；

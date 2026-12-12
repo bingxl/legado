@@ -14,6 +14,7 @@ class SettingsApi {
   static const update = 'Settings.Update';
   static const reset = 'Settings.Reset';
   static const reader = 'Settings.Reader';
+  static const systemProxy = 'Settings.SystemProxy';
 
   static LegadoClient get _c => LegadoClient.instance;
 
@@ -39,4 +40,11 @@ class SettingsApi {
   static Future<Map<String, dynamic>> fetchReader() async =>
       asStringMap(await _c.call(reader));
 
+  /// 代理状态快照：`{mode, manual, manualValid, systemChecked, systemProxy, effective}`。
+  ///
+  /// [refresh] 为 true 时内核先重新探测系统代理（用户在系统里刚开了代理客户端，
+  /// 或从代理软件里复制了端口之后点「重新检测」）。
+  static Future<Map<String, dynamic>> fetchSystemProxy({
+    bool refresh = false,
+  }) async => asStringMap(await _c.call(systemProxy, [refresh]));
 }

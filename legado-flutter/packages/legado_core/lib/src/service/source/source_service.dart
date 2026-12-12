@@ -228,6 +228,18 @@ class SourceService {
   Future<SourceImportResult> importBase64(String data, bool overwrite) =>
       _io.importBase64(data, overwrite: overwrite);
 
+  /// 多文件导入：`dataList` 与 `labels` 都是 base64 文本 / 文件名，顺序一致。
+  Future<SourceImportResult> importManyBase64(
+    List<String> dataList,
+    bool overwrite,
+    List<String> labels,
+  ) =>
+      _io.importManyBase64(
+        dataList,
+        overwrite: overwrite,
+        labels: labels,
+      );
+
   Future<SourceImportResult> importFromURL(String rawURL, bool overwrite) async {
     final url = rawURL.trim();
     if (!url.startsWith('http://') && !url.startsWith('https://')) {

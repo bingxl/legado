@@ -63,6 +63,7 @@ description: legado Flutter 版（纯 Dart 内核 legado_core + Flutter app）�
 - **debug APK 只打 arm64-v8a**：`debug` buildType 里已配 `ndk.abiFilters += "arm64-v8a"`，任何入口都只含 arm64 的 `.so`。加 `--target-platform=android-arm64` 可跳过另两套架构编译，省一半时间。release 不受此限制。
 - 无线调试设备地址见团队约定（当前 `192.168.3.41`），`adb connect` 后照常 `install`。
 - 默认只构建、不安装：除非用户明确要求装到设备。
+- **只要动过 `android/app/src/main/kotlin/**`，就必须真跑一次 `flutter build apk`**：`flutter analyze` 与 `flutter test` 都不编译 Kotlin，平台通道里的类型错误（如 `Proxy.address()` 返回 `SocketAddress` 基类、没有 `hostString`）会一路通过分析器、直到 release 构建才炸。装机前的那次构建是唯一的门。
 
 ## 4. Windows 桌面构建
 

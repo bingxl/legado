@@ -37,3 +37,8 @@ export 'src/util/image_url.dart'
 // 正文 `<img>` 扫描：书源可写 `src="URL,{"headers":{…}}"`（原版 imgPattern
 // 语义），App 的正文压平与内核抓取必须用同一套取 src 逻辑。
 export 'src/util/html_img.dart' show ImgTagHit, rewriteImgTags, scanImgTags;
+// 网络代理：App 必须注入 Android 的系统代理检测（纯 Dart 拿不到系统设置），
+// 并在启动时探测一次；设置页还要读状态快照。
+export 'src/net/proxy.dart'
+    show ProxyConfig, ProxyEndpoint, ProxyMode, ProxyRegistry, parseProxyEndpoint;
+export 'src/net/system_proxy.dart' show SystemProxyDetector, SystemProxyResolver;

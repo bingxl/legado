@@ -259,6 +259,103 @@ https://sub.example.com/b.json
     });
   });
 
+  group('SourceIoService.importManyTexts（多文件）', () {
+    test('多段文本合并计数，跨段同 URL 按 overwrite 去重', () async {
+      final result = await io.importManyTexts([
+        jsonEncode([sourceJson('u1'), sourceJson('u2')]),
+        jsonEncode([sourceJson('u2'), sourceJson('u3')]),
+      ], overwrite: false, labels: ['a.json', 'b.json']);
+
+      expect(result.imported, 3);
+      expect(result.skipped, 1);
+      expect(result.failures, isEmpty);
+      expect(daos.bookSource.allCount(), 3);
+    });
+
+    test('一段解析失败不影响其他段；失败项用文件名兜底命名', () async {
+      final result = await io.importManyTexts([
+        '{oops}',
+        jsonEncode(sourceJson('u1')),
+      ], labels: ['坏的.json', '好的.json']);
+
+      expect(result.imported, 1);
+      expect(result.failures, hasLength(1));
+      final failure = result.failures.single;
+      expect(failure.name, '坏的.json');
+      expect(failure.reason, contains('JSON 解析失败'));
+    });
+
+    test('没有标签时用「第 N 个文件」兜底', () async {
+      final result = await io.importManyTexts([
+        jsonEncode(sourceJson('u1')),
+        '  ',
+      ]);
+      expect(result.imported, 1);
+      expect(result.failures.single.name, '第 2 个文件');
+      expect(result.failures.single.reason, contains('输入为空'));
+    });
+
+    test('条目自带书源名时不被文件名覆盖', () async {
+      final result = await io.importManyTexts([
+        jsonEncode([
+          {'bookSourceName': '没有地址'},
+        ]),
+      ], labels: ['c.json']);
+      expect(result.failures.single.name, '没有地址');
+    });
+
+    test('逐行 URL 的段与 JSON 段可以混在一批里', () async {
+      final result = await io.importManyTexts([
+        'https://sub.example.com/a.json\nhttps://sub.example.com/b.json',
+        jsonEncode(sourceJson('u1')),
+      ], labels: ['subs.txt', 'one.json']);
+
+      expect(result.imported, 1);
+      expect(result.skipped, 2);
+      expect(result.failures, isEmpty);
+    });
+  });
+
+  group('SourceIoService.importManyBase64（契约入口）', () {
+    test('多段 base64 一次导入，结果结构与非多文件入口一致', () async {
+      final result = await io.importManyBase64([
+        base64Encode(utf8.encode(jsonEncode(sourceJson('u1')))),
+        base64Encode(utf8.encode(jsonEncode([sourceJson('u2'), sourceJson('u3')]))),
+      ], labels: ['a.json', 'b.json']);
+
+      expect(result.imported, 3);
+      expect(result.toJson().keys.toSet(),
+          {'imported', 'updated', 'skipped', 'sources', 'failures'});
+      expect(daos.bookSource.allCount(), 3);
+    });
+
+    test('单个文件解码失败只记一条，其余照常导入', () async {
+      final result = await io.importManyBase64([
+        '@@@坏@@@',
+        base64Encode(utf8.encode(jsonEncode(sourceJson('u1')))),
+      ], labels: ['坏.json', '好.json']);
+
+      expect(result.imported, 1);
+      expect(result.failures, hasLength(1));
+      expect(result.failures.single.name, '坏.json');
+      expect(result.failures.single.reason, contains('base64'));
+    });
+
+    test('全部解码失败时不落库，返回逐文件失败记录', () async {
+      final result = await io.importManyBase64(['@@@', '!!!']);
+      expect(result.imported, 0);
+      expect(result.failures, hasLength(2));
+      expect(result.failures.first.name, '第 1 个文件');
+      expect(daos.bookSource.allCount(), 0);
+    });
+
+    test('空列表不抛异常', () async {
+      final result = await io.importManyBase64(const []);
+      expect(result.imported, 0);
+      expect(result.failures, isEmpty);
+    });
+  });
+
   group('SourceIoService.exportJson / exportBase64', () {
     test('按 customOrder 升序输出', () async {
       await io.importText(jsonEncode([
