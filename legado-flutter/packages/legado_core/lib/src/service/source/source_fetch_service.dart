@@ -19,6 +19,7 @@ import '../../rules/rules.dart';
 import '../../store/dao/book_source_dao.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
+import '../../util/html_img.dart';
 import '../../util/url.dart';
 import '../cache/image_decode.dart';
 import '../replacerule/replacement_processor.dart';
@@ -246,12 +247,15 @@ class SourceFetchService {
   /// 书源自带的请求头（`header` 字段的 JSON，静态部分）。
   Map<String, String> headersOf(BookSource source) => _sourceHeaders(source);
 
-  /// 书源请求头的完整形态：静态 JSON + `@js:` 动态求值结果。
-  /// 登录页等需要完整请求头（含 UA）的场景必须走这里——`header` 若写成
-  /// `@js:`（Bearer token 站点），静态解析拿不到任何头。
+  /// 书源请求头的完整形态：`@js:` 动态求值结果 + 静态 JSON + 粘贴头。
+  ///
+  /// 合并顺序与 [_request] 保持一致（后者是 HTTP 请求的实际路径）：
+  /// 动态规则最低、静态 JSON 与用户粘贴头最高。`header` 字段只能是其中一种
+  /// 形态，正常情况下不会冲突；但用户粘贴过请求头时，粘贴的那份必须赢——
+  /// 它是用户针对自己账号显式给的（Cookie、UA、Referer）。
   Future<Map<String, String>> headersOfAsync(BookSource source) async => {
-        ..._sourceHeaders(source),
         ...await _dynamicHeaders(source),
+        ..._sourceHeaders(source),
       };
 
   /// 构造带网络能力的 `java` 宿主（登录脚本要 `java.ajax/post`）。
@@ -270,18 +274,23 @@ class SourceFetchService {
       );
 
   /// 登录 / 探测用的通用请求：GET 或表单 POST，自动叠加书源请求头。
+  ///
+  /// 头同样按三层合并：动态 `@js:` 头 < 静态/粘贴头 < [headers]。
   Future<HttpResponse> requestUrl(
     BookSource source,
     String url, {
     String method = 'GET',
     Map<String, String>? form,
     Map<String, String>? headers,
-  }) {
+  }) async {
     final uri = Uri.tryParse(url);
     if (uri == null) {
       throw LegadoException(ErrorCode.invalid, '非法请求地址: $url');
     }
-    final merged = <String, String>{..._sourceHeaders(source), ...?headers};
+    final merged = <String, String>{
+      ...await headersOfAsync(source),
+      ...?headers,
+    };
     final client = merged.isEmpty ? _net : _net.withHeaders(merged);
     Future<HttpResponse> send() {
       if (method.toUpperCase() == 'POST') {
@@ -1635,8 +1644,7 @@ class SourceFetchService {
     final rule = ImageDecodeContracts.ruleOf(source, isCover: isCover);
     if (rule == null) return ImageDecodeOutcome(bytes);
     // 静态声明不需要下载字节也就能判定，这里直接返回，省一次脚本执行。
-    final staticTransform =
-        ImageDecodeContracts.staticTransformOf(rule, url: src);
+    final staticTransform = ImageDecodeContracts.staticTransformOf(rule);
     if (staticTransform != null) {
       return ImageDecodeOutcome(bytes, transform: staticTransform);
     }
@@ -1662,7 +1670,7 @@ class SourceFetchService {
         },
       );
       final value = await context.evalJs(script, bytes);
-      return ImageDecodeContracts.outcomeOf(value, bytes, url: src);
+      return ImageDecodeContracts.outcomeOf(value, bytes);
     } on Object catch (e) {
       _log.warning('图片解密失败 ${_redactUrl(src)}: $e');
       return null;
@@ -1684,8 +1692,7 @@ class SourceFetchService {
   }) async {
     final rule = ImageDecodeContracts.ruleOf(source, isCover: isCover);
     if (rule == null) return null;
-    final staticTransform =
-        ImageDecodeContracts.staticTransformOf(rule, url: src);
+    final staticTransform = ImageDecodeContracts.staticTransformOf(rule);
     if (staticTransform != null) return staticTransform;
     final script = _stripJsWrapper(rule);
     if (script.isEmpty) return null;
@@ -1697,7 +1704,7 @@ class SourceFetchService {
         extra: <String, Object?>{'src': src},
       );
       final value = await context.evalJs(script, empty);
-      return ImageDecodeContracts.outcomeOf(value, empty, url: src)?.transform;
+      return ImageDecodeContracts.outcomeOf(value, empty)?.transform;
     } on Object catch (e) {
       _log.finest('图片变换探测失败 ${_redactUrl(src)}: $e');
       return null;
@@ -1852,39 +1859,34 @@ class SourceFetchService {
         ),
       );
 
-      var content = await analyze.getString(rule.content, body);
+      // 正文规则先**不还原 HTML 实体**：书源在 `@js:` 里拼
+      // `<img src="URL,{&quot;headers&quot;:{…}}">` 时，实体一旦提前还原成裸引号，
+      // 属性提取就会在 `,{` 处断开。原版 `BookContent.analyzeContent` 同样是
+      // 先取原文 → 处理图片 → 最后统一 unescapeHtml4。
+      var content = await analyze.getStringUnescaped(rule.content, body);
 
       // 图片直链 + 正文内联图片：
       // 漫画章用 images 列表整页渲染；文字章的图片必须留在正文里按位置显示。
-      // 书源作者常写 data-src / specialdata-src（懒加载），这里一并识别并
-      // 把 src 改写成绝对地址，UI 就不用猜相对路径的基准。
+      // 取 src 走原版 `AppPattern.imgPattern` 的宽松语义（见 scanImgTags）：
+      // 书源可写 `<img src="URL,{"headers":{…}}">`，值里含裸双引号，
+      // 普通属性正则会截成 `…,{` 并把后续标签一起吞掉。
       final images = <String>[];
-      final imgTagRe = RegExp(r'<img\b[^>]*>', caseSensitive: false);
-      final imgAttrRe = RegExp(
-        r'''(?:src|data-src|specialdata-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',
-        caseSensitive: false,
-      );
-      content = content.replaceAllMapped(imgTagRe, (match) {
-        final tag = match.group(0) ?? '';
-        String? raw;
-        for (final attr in imgAttrRe.allMatches(tag)) {
-          final value = attr.group(1) ?? attr.group(2) ?? attr.group(3) ?? '';
-          if (value.trim().isNotEmpty) {
-            raw = value.trim();
-            break;
-          }
-        }
-        if (raw == null) return tag;
+      final hits = scanImgTags(content);
+      content = rewriteImgTags(content, hits, (hit) {
+        // 值可能是实体形式（jsoup 序列化会把 `"` 写成 `&quot;`）：
+        // 先还原再绝对化，这样正文里的 src 与 images 列表、与末尾统一
+        // unescape 之后的正文是**同一个串**（缓存按原始 URL 做 key，
+        // 两处不同就会「磁盘有图却仍走网络」）。
+        final raw = hit.src.contains('&') ? htmlUnescape4(hit.src) : hit.src;
         final absolute = getAbsoluteUrl(redirectUrl, raw);
-        if (absolute.isEmpty) return tag;
+        if (absolute.isEmpty) return hit.tag;
         images.add(absolute);
         // 去掉各种懒加载属性，只留一个绝对 src，避免 UI 取到占位图。
-        final normalized = tag.replaceAll(imgAttrRe, '');
-        return normalized.replaceFirst(
-          RegExp(r'<img', caseSensitive: false),
-          '<img src="$absolute"',
-        );
+        // 尾部 `,{…}` 原样保留：请求头由 parseImageUrl 统一解析。
+        return '<img src="$absolute">';
       });
+      // 原版在图片处理之后统一还原实体：正文的 &nbsp; / &hellip; 在这一步展开。
+      if (content.contains('&')) content = htmlUnescape4(content);
 
       // 下一页链接（isUrl=true：相对地址绝对化 + 去重），这就是 nextContentUrl。
       final nextUrls = <String>[];
@@ -2234,8 +2236,11 @@ class SourceFetchService {
         }
       },
       // java.get(url, headers) 的返回值是响应对象（书源写 `.body()` 取正文），
-      // 与 Kotlin 的 Connection.Response 一致。
-      get: (url) async => responseObject(await fetchRaw(url)),
+      // 与 Kotlin 的 Connection.Response 一致。第二参 headers 必须真正下发 ——
+      // 原版 JsExtensions.get(urlStr, headers) 就是这么用的。
+      get: (url, _, headers) async => responseObject(
+            await fetchRaw(url, extraHeaders: _headersOf(headers)),
+          ),
       connect: (url, headers, _) async {
         // Kotlin 的 `java.connect(urlStr, header)` 第二参就是请求头，
         // 不是 body（body 要写在 URL 串的 `,{"body":...}` 里）。

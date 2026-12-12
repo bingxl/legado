@@ -11,6 +11,10 @@ import '../reader_style.dart';
 /// 否则分页算出来的行数与实际渲染会对不上（表现为页尾被裁字或留白）。
 /// 因此正文放在 `OverflowBox` 里按自然高度排版，再整体裁切——
 /// 漏出的一两像素宁可裁掉，也不要触发 Column 的溢出黄条。
+///
+/// [chrome] 为 false 时只画正文块本身（不套页边距、不画页脚），高度随内容自然
+/// 撑开：滚动模式按「页的自然高度」把多页首尾相接地堆起来（原版
+/// `ContentTextView.drawPage`），页脚由外层单独固定画在版心下方。
 class ReaderPageContent extends StatelessWidget {
   const ReaderPageContent({
     super.key,
@@ -18,16 +22,28 @@ class ReaderPageContent extends StatelessWidget {
     required this.style,
     required this.pageCount,
     required this.chapterTitle,
+    this.chrome = true,
+    this.footerTrailingInset = 0,
     this.onImageTapUp,
     this.onImageDoubleTap,
     this.localImagePath,
     this.imageTransform,
+    this.imageSourceHeaders,
   });
 
   final PageSlice page;
   final ReaderStyle style;
   final int pageCount;
   final String chapterTitle;
+
+  /// 是否带页边距与页脚（分页模式 true；滚动模式 false，见类注释）。
+  final bool chrome;
+
+  /// 页脚右端预留宽度：屏幕右下角有进度角标时传它的估算宽度。
+  ///
+  /// 角标取代了页脚页码（`showPageNumber = false`），若不预留，章节名会一路
+  /// 排到页面最右侧、被角标压住半截字。0 表示不预留。
+  final double footerTrailingInset;
 
   /// 点到正文插图时的单击：透传全局坐标，交给外层按 3×3 分区翻页。
   /// 不传则图片点击被吞掉（仅在没有翻页器的场合）。
@@ -45,6 +61,12 @@ class ReaderPageContent extends StatelessWidget {
   /// 正文里的同一张图却还是乱序」——用户看到的就是滚动过程中图片忽正忽乱。
   final ImageTransformResolver? imageTransform;
 
+  /// 插图的书源层请求头（`Reader.GetContent.imageHeaders`）。
+  ///
+  /// 与 [imageTransform] 同理：正文插图与漫画页共用绘制层，漏传会让
+  /// 「漫画页能看、正文同一张图 403」。
+  final Map<String, String> Function(String url)? imageSourceHeaders;
+
   @override
   Widget build(BuildContext context) {
     final background = style.background;
@@ -53,6 +75,18 @@ class ReaderPageContent extends StatelessWidget {
     // 调用方不必再重复算一遍，也避免两处宽度不一致导致折行错位。
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (!chrome) {
+          // 滚动模式：只出正文，高度就是内容自然高度（外层按它堆叠页面）。
+          final width = constraints.maxWidth;
+          return SizedBox(
+            width: width,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _blocks(textStyle, width),
+            ),
+          );
+        }
         final width = constraints.maxWidth - style.pagePadding.horizontal;
         return Padding(
           padding: style.pagePadding,
@@ -80,7 +114,14 @@ class ReaderPageContent extends StatelessWidget {
               ),
               SizedBox(
                 height: ReaderStyle.footerHeight,
-                child: _footer(context, background),
+                child: ReaderPageFooter(
+                  style: style,
+                  background: background,
+                  chapterTitle: chapterTitle,
+                  pageIndex: page.index,
+                  pageCount: pageCount,
+                  trailingInset: footerTrailingInset,
+                ),
               ),
             ],
           ),
@@ -91,13 +132,18 @@ class ReaderPageContent extends StatelessWidget {
 
   List<Widget> _blocks(TextStyle textStyle, double width) {
     final children = <Widget>[];
-    for (final block in page.blocks) {
+    final blocks = page.blocks;
+    for (var i = 0; i < blocks.length; i++) {
+      final block = blocks[i];
       if (block.isImage) {
         children.add(
           _InlineImage(
             url: block.imageUrl!,
             localPath: localImagePath?.call(block.imageUrl!),
             transform: imageTransform?.call(block.imageUrl!),
+            sourceHeaders:
+                imageSourceHeaders?.call(block.imageUrl!) ??
+                    const <String, String>{},
             width: width,
             height: block.imageHeight ?? style.fontSize * 8,
             onTapUp: onImageTapUp == null
@@ -120,15 +166,47 @@ class ReaderPageContent extends StatelessWidget {
           ),
         );
       }
-      if (block.endsParagraph) {
+      // 页尾不画段距：分页阶段算页高时已经把它扣掉了（见 _PageBuilder._flush）。
+      if (block.endsParagraph && i != blocks.length - 1) {
         children.add(SizedBox(height: style.paragraphSpacing));
       }
     }
     return children;
   }
+}
 
-  Widget _footer(BuildContext context, ReaderBackground background) {
+/// 页脚：章节名 + 页码。
+///
+/// 分页模式把它放在每页底部；滚动模式放在版心下方固定不动（原版滚动翻页时
+/// 页脚是 `PageView` 里独立的一行，不随内容滚动）。
+class ReaderPageFooter extends StatelessWidget {
+  const ReaderPageFooter({
+    super.key,
+    required this.style,
+    required this.background,
+    required this.chapterTitle,
+    required this.pageIndex,
+    required this.pageCount,
+    this.trailingInset = 0,
+  });
+
+  final ReaderStyle style;
+  final ReaderBackground background;
+  final String chapterTitle;
+
+  /// 从 0 开始的页号；页数为 0 时只显示章节名。
+  final int pageIndex;
+  final int pageCount;
+
+  /// 右端预留宽度（角标取代页码时，见 [ReaderPageContent.footerTrailingInset]）。
+  final double trailingInset;
+
+  @override
+  Widget build(BuildContext context) {
     final muted = background.textColor.withValues(alpha: 0.42);
+    final label = pageCount > 0
+        ? '${pageIndex.clamp(0, pageCount - 1) + 1}/$pageCount'
+        : '';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -143,10 +221,11 @@ class ReaderPageContent extends StatelessWidget {
         ),
         if (style.showPageNumber)
           Text(
-            '${page.index + 1}/$pageCount',
+            label,
             style: TextStyle(fontSize: 11, color: muted),
             textScaler: TextScaler.noScaling,
           ),
+        if (trailingInset > 0) SizedBox(width: trailingInset),
       ],
     );
   }
@@ -161,6 +240,7 @@ class _InlineImage extends StatelessWidget {
     required this.url,
     this.localPath,
     this.transform,
+    this.sourceHeaders = const <String, String>{},
     required this.width,
     required this.height,
     this.onTapUp,
@@ -170,6 +250,7 @@ class _InlineImage extends StatelessWidget {
   final String url;
   final String? localPath;
   final ImageTransform? transform;
+  final Map<String, String> sourceHeaders;
   final double width;
   final double height;
   final ValueChanged<TapUpDetails>? onTapUp;
@@ -191,6 +272,7 @@ class _InlineImage extends StatelessWidget {
           url: url,
           localPath: localPath,
           transform: transform,
+          sourceHeaders: sourceHeaders,
           fit: BoxFit.contain,
           width: width,
           height: height,

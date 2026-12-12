@@ -13,11 +13,16 @@ import 'package:legado/features/shelf/shelf_api.dart';
 
 /// 滚动模式的章节衔接，语义对齐原版 `ContentTextView.scroll`：
 ///
-/// 滚过页底就前进一页并把旧页高加回偏移；滚到章末则先借预取的「下一章第一页」
-/// 顶上、再异步换章，所以「跨章」与「跨页」在视觉上是同一件事。这一组锁住：
+/// 滚过页底就前进一页并把**正在离开的那一页的页高**加回偏移；滚过章末则直接换成
+/// 邻章的整章分页，补偿量仍是那一页的页高 —— 也就是「跨章」与「跨页」是同一件事，
+/// 新章首页顶紧贴旧页底，滚进去多少就停在多少（不归零、不多滚）。
+/// 这一组锁住：
 ///   1. 边界页与真正换章后的落点是同一页（否则跨章那一下会跳/闪）；
-///   2. 章首继续回翻最终停在上一章最后一页，且偏移归零（不多不少）；
-///   3. 章末继续下翻落到下一章第一页，偏移归零。
+///   2. 章首继续回翻：进入上一章末页，偏移 = 上推量 - 末页页高；
+///   3. 章末继续下翻：进入下一章首页，偏移 = -(越过量)，不是 0；
+///   4. 越界后立刻回拖：不等 controller 提交就能回到上一章，且那次已经作废的
+///      切章请求不得在稍后提交时把画面拽走（原版换章是同步换 `curTextChapter`，
+///      不存在这个窗口）。
 void main() {
   late Directory home;
   late int bookId;
@@ -104,8 +109,8 @@ void main() {
         .controller;
     expect(controller.chapterIndex, 2);
 
-    final edge = await tester.runAsync(() => controller.edgePage(-1));
-    expect(edge, isNotNull, reason: '第 3 章存在上一章，必须能取到边界页');
+    final edge = await tester.runAsync(() => controller.chapterPages(1));
+    expect(edge, isNotNull, reason: '第 3 章存在上一章，必须能取到它的整章分页');
     expect(edge!.chapterIndex, 1);
 
     await tester.runAsync(() => controller.prevChapter());
@@ -116,12 +121,12 @@ void main() {
     final landed = controller.pages.last;
     // 逐项比对：边界页就是换章后停住的那一页，否则「滚进去 → 换章」会跳画面。
     expect(edge.pageCount, controller.pageCount);
-    expect(edge.page.startOffset, landed.startOffset);
-    expect(edge.page.blocks.length, landed.blocks.length);
-    expect(edge.page.text, landed.text, reason: '边界页文本必须与新章末页一致');
+    expect(edge.last.startOffset, landed.startOffset);
+    expect(edge.last.blocks.length, landed.blocks.length);
+    expect(edge.last.text, landed.text, reason: '边界页文本必须与新章末页一致');
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets('章首继续回翻：停在上一章最后一页，偏移归零', (tester) async {
+  testWidgets('章首继续回翻：进入上一章末页，偏移 = 上推量 - 末页页高', (tester) async {
     final state = await openReader(tester, chapter: 2);
     final controller = state.widget.controller;
     expect(controller.chapterIndex, 2);
@@ -129,18 +134,29 @@ void main() {
     expect(state.debugPageIndex, 0);
     expect(state.debugOffset, 0);
 
-    // 等上一章的边界页预取完成（本地导入书，一两轮就够）。
+    // 等上一章的邻章分页预取完成（本地导入书，一两轮就够）。
     await settle(tester);
 
-    // 章首再往上滚：直接跨进上一章末页，偏移归零。
-    state.debugScrollBy(2000);
+    final edge = await tester.runAsync(() => controller.chapterPages(1));
+    expect(edge, isNotNull);
+    final hLast = edge!.last.height;
+    expect(hLast, greaterThan(40), reason: '末页要够高，这个用例才是单次跨章');
+
+    // 章首再往上滚 40 像素：跨进上一章末页，偏移 = 40 - 末页页高。
+    // 原版 `pageOffset -= textPage.height`（此时 textPage 已是新的当前页）。
+    state.debugScrollBy(40);
     await tester.pump();
     expect(state.debugChapter, 1, reason: '章首继续回翻应进入上一章');
-    expect(state.debugOffset, 0, reason: '落点是末页顶部，不能停在页中间');
+    expect(state.debugPageIndex, edge.pageCount - 1, reason: '落点是末页');
+    expect(
+      state.debugOffset,
+      closeTo(40 - hLast, 0.01),
+      reason: '上推 40 像素、末页高 $hLast ⇒ 落点只露出末页底部 40 像素',
+    );
 
-    // 正文到齐：临时页换成真实分页，位置不变。
+    // 正文到齐：预分页换成真实分页，位置不变。
     await settle(tester, rounds: 40);
-    expect(state.debugTempChapter, isFalse);
+    expect(state.debugPlaceholder, isFalse);
     expect(controller.chapterIndex, 1);
     expect(
       controller.pageIndex,
@@ -148,10 +164,14 @@ void main() {
       reason: '落点是上一章最后一页，不是首页',
     );
     expect(state.debugPageIndex, controller.pageCount - 1);
-    expect(state.debugOffset, 0, reason: '换章完成后仍停在该页顶部，画面不跳');
+    expect(
+      state.debugOffset,
+      closeTo(40 - hLast, 0.01),
+      reason: '换章完成后偏移不变，画面不跳',
+    );
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets('章末继续下翻：落到下一章第一页，偏移归零', (tester) async {
+  testWidgets('章末继续下翻：进入下一章首页，偏移是越过的像素', (tester) async {
     final state = await openReader(tester, chapter: 1);
     final controller = state.widget.controller;
     expect(controller.chapterIndex, 1);
@@ -161,22 +181,109 @@ void main() {
     expect(state.debugPageIndex, controller.pageCount - 1);
     expect(state.debugOffset, 0);
 
-    // 等下一章的边界页预取完成。
+    // 等下一章的邻章分页预取完成。
     await settle(tester);
 
-    // 滚过页底：跨进下一章第一页，偏移归零。
-    state.debugScrollBy(-2000);
+    final hCur = state.debugPageHeight;
+    // 滚过页底 120 像素：跨进下一章首页，偏移 = 120 - 首页页高 ⇒ -120 的上半屏。
+    state.debugScrollBy(-(hCur + 120));
     await tester.pump();
     expect(state.debugChapter, 2, reason: '章末继续下翻应进入下一章');
-    expect(state.debugOffset, 0, reason: '落在首页顶部，不能多滚一屏');
     expect(state.debugPageIndex, 0, reason: '菜单必须显示第 1 页');
+    expect(
+      state.debugOffset,
+      closeTo(-120, 0.01),
+      reason: '原版 off += 旧页高：越过 120 像素就停在新章开头下方 120 像素',
+    );
 
     await settle(tester, rounds: 40);
-    expect(state.debugTempChapter, isFalse);
+    expect(state.debugPlaceholder, isFalse);
     expect(controller.chapterIndex, 2);
     expect(controller.pageIndex, 0, reason: '落点是下一章第一页');
     expect(state.debugPageIndex, 0);
-    expect(state.debugOffset, 0, reason: '换章完成后画面不跳');
+    expect(
+      state.debugOffset,
+      closeTo(-120, 0.01),
+      reason: '换章完成后偏移保持不变，画面不跳',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  testWidgets('一次长拖穿过章界：继续在下一章里滚过多页，位移不归零', (tester) async {
+    final state = await openReader(tester, chapter: 1);
+    final controller = state.widget.controller;
+
+    state.jumpToPage(controller.pageCount - 1);
+    await settle(tester, rounds: 8);
+    await settle(tester);
+    expect(state.debugOffset, 0);
+
+    final edge = await tester.runAsync(() => controller.chapterPages(2));
+    expect(edge, isNotNull);
+    final hCur = state.debugPageHeight;
+    final hNext = edge!.first.height;
+
+    // 越过章末 40 像素 + 下一章首页 + 100 像素：中间没有抬手，也没有重新起手。
+    state.debugScrollBy(-(hCur + 40 + hNext + 100));
+    await tester.pump();
+
+    expect(state.debugChapter, 2, reason: '一次拖动可以连续越过章界');
+    expect(state.debugPageIndex, 1, reason: '越界后继续滚进下一章第 2 页');
+    expect(
+      state.debugOffset,
+      closeTo(-140, 0.01),
+      reason: '两块位移累计：章界不吞像素、不归零，读起来像同一章',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  testWidgets('越界后立刻回拖：不等正文提交就能回到上一章', (tester) async {
+    final state = await openReader(tester, chapter: 1);
+    final controller = state.widget.controller;
+    expect(controller.chapterIndex, 1);
+
+    state.jumpToPage(controller.pageCount - 1);
+    await settle(tester, rounds: 8);
+    expect(state.debugOffset, 0);
+
+    // 等两侧邻章分页预取完成。
+    await settle(tester);
+
+    final edge = await tester.runAsync(() => controller.chapterPages(1));
+    expect(edge, isNotNull);
+    final hLast = edge!.last.height;
+
+    final hCur = state.debugPageHeight;
+    // 往上拉越过章末 60 像素：进入下一章首页，偏移 -60。
+    state.debugScrollBy(-(hCur + 60));
+    await tester.pump();
+    expect(state.debugChapter, 2, reason: '章末继续上拉应进入下一章');
+    expect(state.debugOffset, closeTo(-60, 0.01));
+
+    // 立刻往回拉。此刻 controller 那一次「切到第 2 章」的提交还没落地
+    // （还是旧章、`chapterLoading` 已置位），上一版到这里会直接卡住不动。
+    state.debugScrollBy(90);
+    await tester.pump();
+    expect(state.debugChapter, 1, reason: '越界后立刻回拖必须回到上一章');
+    expect(
+      state.debugPageIndex,
+      controller.pageCount - 1,
+      reason: '落点是上一章最后一页（controller 仍停在第 2 章）',
+    );
+    expect(
+      state.debugOffset,
+      closeTo(30 - hLast, 0.01),
+      reason: '回推 90 越过 60 ⇒ 再减末页页高，只露出末页底部 30 像素',
+    );
+
+    // 正文都到齐之后：那次被作废的切章请求不能把画面拽到第 2 章。
+    await settle(tester, rounds: 40);
+    expect(controller.chapterIndex, 1, reason: '作废的切章请求不得提交');
+    expect(state.debugChapter, 1);
+    expect(state.debugPlaceholder, isFalse);
+    expect(
+      state.debugOffset,
+      closeTo(30 - hLast, 0.01),
+      reason: '提交落定后画面位置不变',
+    );
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
 

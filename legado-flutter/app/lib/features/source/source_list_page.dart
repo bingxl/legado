@@ -114,18 +114,32 @@ class _SourceListPageState extends State<SourceListPage> {
 
   PreferredSizeWidget _appBar() {
     if (_selecting) {
+      // 计数用「已选 / 可见」而不是「已选 / 全部」：全选与反选只作用于当前
+      // 过滤结果（原版适配器遍历的也是当前列表），分母跟着筛选走才不会误导。
+      final visible = _filtered.map(_idOf).toSet();
+      final allSelected = visible.isNotEmpty && visible.every(_selected.contains);
       return AppBar(
         leading: IconButton(
           icon: const Icon(Icons.close),
           tooltip: '退出多选',
           onPressed: _exitSelection,
         ),
-        title: Text('已选 ${_selected.length} 项'),
+        title: Text('已选 ${_selected.length}/${visible.length}'),
         actions: [
           IconButton(
-            tooltip: '全选',
+            tooltip: allSelected ? '已全部选中' : '全选',
             icon: const Icon(Icons.select_all),
-            onPressed: _toggleSelectAll,
+            onPressed: allSelected ? null : _selectAll,
+          ),
+          IconButton(
+            tooltip: '取消选择',
+            icon: const Icon(Icons.deselect),
+            onPressed: _selected.isEmpty ? null : _clearSelection,
+          ),
+          IconButton(
+            tooltip: '反选',
+            icon: const Icon(Icons.swap_horiz),
+            onPressed: visible.isEmpty ? null : _invertSelection,
           ),
         ],
       );
@@ -265,7 +279,10 @@ class _SourceListPageState extends State<SourceListPage> {
           _openEdit(id);
         }
       },
-      onLongPress: _selecting ? null : () => _beginSelection(id),
+      // 选择器模式只回传单条，多选没有意义，长按不进入选择态。
+      onLongPress: _selecting || widget.pickMode
+          ? null
+          : () => _beginSelection(id),
       leading: _selecting
           ? Checkbox(value: checked, onChanged: (_) => _toggleSelected(id))
           : Icon(
@@ -365,18 +382,33 @@ class _SourceListPageState extends State<SourceListPage> {
     });
   }
 
-  void _toggleSelectAll() {
-    final all = _filtered.map(_idOf).toSet();
+  void _selectAll() {
+    final visible = _filtered.map(_idOf);
+    if (visible.isEmpty) return;
+    // 先算出新集合再落到 `_selected`：直接在级联里 clear 之后取 `_selected`
+    // 会拿到空集，跨筛选保留的已选项就丢了。
+    final next = SourceUtils.withAllSelected(_selected, visible);
     setState(() {
-      if (_selected.length == all.length && all.containsAll(_selected)) {
-        _selected.clear();
-        _selecting = false;
-      } else {
-        _selected
-          ..clear()
-          ..addAll(all);
-      }
+      _selecting = true;
+      _selected
+        ..clear()
+        ..addAll(next);
     });
+  }
+
+  /// 只清空已选，**不退出多选**：与顶栏的「×」和底栏的「取消」区分开，
+  /// 清空后可以接着挑下一批，不必重新长按进入。
+  void _clearSelection() {
+    setState(() => _selected.clear());
+  }
+
+  void _invertSelection() {
+    final visible = _filtered.map(_idOf);
+    if (visible.isEmpty) return;
+    final next = SourceUtils.withInvertedSelection(_selected, visible);
+    setState(() => _selected
+      ..clear()
+      ..addAll(next));
   }
 
   void _exitSelection() {
@@ -387,6 +419,9 @@ class _SourceListPageState extends State<SourceListPage> {
   }
 
   Widget _batchBar() {
+    // 清空选择后仍留在多选模式（顶栏计数 0/N），此时批量动作没有作用对象，
+    // 置灰而不是点了没反应。
+    final hasSelection = _selected.isNotEmpty;
     return SafeArea(
       child: Material(
         elevation: 8,
@@ -399,14 +434,26 @@ class _SourceListPageState extends State<SourceListPage> {
                 Icons.check_circle_outline,
                 '启用',
                 () => _batchEnabled(true),
+                enabled: hasSelection,
               ),
-              _barAction(Icons.block, '禁用', () => _batchEnabled(false)),
+              _barAction(
+                Icons.block,
+                '禁用',
+                () => _batchEnabled(false),
+                enabled: hasSelection,
+              ),
               _barAction(
                 Icons.folder_outlined,
                 '分组',
                 () => _moveToGroup(_selected.toList()),
+                enabled: hasSelection,
               ),
-              _barAction(Icons.delete_outline, '删除', _batchDelete),
+              _barAction(
+                Icons.delete_outline,
+                '删除',
+                _batchDelete,
+                enabled: hasSelection,
+              ),
               _barAction(Icons.close, '取消', _exitSelection),
             ],
           ),
@@ -415,9 +462,14 @@ class _SourceListPageState extends State<SourceListPage> {
     );
   }
 
-  Widget _barAction(IconData icon, String label, VoidCallback onTap) {
+  Widget _barAction(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool enabled = true,
+  }) {
     return TextButton(
-      onPressed: onTap,
+      onPressed: enabled ? onTap : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -12,6 +12,7 @@ import 'pdf_channel.dart';
 import 'widgets/error_retry_view.dart';
 import 'widgets/toc_sheet_scaffold.dart';
 import 'widgets/progress_slider.dart';
+import 'widgets/reading_progress_badge.dart';
 
 /// 与 core 的 `PdfParser.pagesPerChapter`（及原版 PdfFile.PAGE_SIZE）一致。
 const kPdfPagesPerChapter = 10;
@@ -330,6 +331,17 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
               alignment: Alignment.topCenter,
               child: LinearProgressIndicator(minHeight: 2),
             ),
+          // 与文字/漫画阅读器同一套角标；PDF 一屏一页，按整本页数计。
+          Positioned.fill(
+            child: ReadingProgressBadge(
+              itemIndex: _pageIndex,
+              itemCount: _pageCount,
+              bookPercent: readPercentForIndex(_pageIndex, _pageCount),
+              foreground: Colors.white,
+              chipColor: const Color(0x73000000),
+              margin: const EdgeInsets.only(right: 12, bottom: 12),
+            ),
+          ),
         ],
       ),
     );

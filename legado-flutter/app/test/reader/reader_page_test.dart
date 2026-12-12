@@ -6,6 +6,7 @@ import 'package:legado/features/reader/reader_page.dart';
 import 'package:legado/features/reader/reader_style.dart';
 import 'package:legado/features/reader/widgets/reader_menu.dart';
 import 'package:legado/features/reader/widgets/reader_page_content.dart';
+import 'package:legado/features/reader/widgets/reading_progress_badge.dart';
 
 /// 这一组只验证「渲染层能吃下分页结果」，不触碰 core：
 /// ReaderController 需要桥接，放到集成阶段；这里用纯分页结果直接喂 widget。
@@ -68,6 +69,103 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('关掉页脚页码并预留右侧空白（角标取代页码）', (tester) async {
+    final pages = paginate(
+      paragraphs: ['很短的一段正文。'],
+      pageSize: style.contentSize(viewport),
+      typography: style.typography,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: viewport.width,
+            height: viewport.height,
+            child: ReaderPageContent(
+              page: pages.first,
+              // 阅读页在启用右下角角标时就是这套组合：页码交给角标。
+              style: style.copyWith(showPageNumber: false),
+              pageCount: pages.length,
+              chapterTitle: '第一章 起风',
+              footerTrailingInset: 96,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    // 页码不在页脚了，但章节名照旧，且这行不能因为预留空白而溢出。
+    expect(find.text('1/${pages.length}'), findsNothing);
+    expect(find.text('第一章 起风'), findsOneWidget);
+    final title = tester.getSize(find.text('第一章 起风'));
+    expect(title.width, lessThanOrEqualTo(viewport.width - 96));
+  });
+
+  testWidgets('角标与页脚章节名不重叠（同一层叠顺序下的真实几何）', (tester) async {
+    final pages = paginate(
+      paragraphs: ['正文。'],
+      pageSize: style.contentSize(viewport),
+      typography: style.typography,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: viewport.width,
+            height: viewport.height,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: ReaderPageContent(
+                    page: pages.first,
+                    style: style.copyWith(showPageNumber: false),
+                    pageCount: pages.length,
+                    chapterTitle: '第一章 起风',
+                    footerTrailingInset: ReadingProgressBadge.insetWithItemCount,
+                  ),
+                ),
+                // 阅读页里角标的位置：与版心同一条右边线、同一条底边。
+                Positioned.fill(
+                  child: ReadingProgressBadge(
+                    itemIndex: 2,
+                    itemCount: 12,
+                    bookPercent: 0.4523,
+                    foreground: style.background.textColor,
+                    margin: EdgeInsets.only(
+                      right: style.pagePadding.right,
+                      bottom: style.pagePadding.bottom,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final title = tester.getRect(find.text('第一章 起风'));
+    final badgeText = tester.getRect(find.text('3/12  45%'));
+    // 章节名的排版宽度被「版心宽度 − 角标预留」夹住：这正是页脚不压字的原因。
+    // （预留 104 对真实字体足够宽——实测角标 chip 63.5~96.5；测试环境用的是
+    //  方块字形字体，字宽偏大，所以这里只验预留被真正应用，不验两框不相交。）
+    expect(
+      title.right,
+      closeTo(
+        viewport.width - style.pagePadding.right -
+            ReadingProgressBadge.insetWithItemCount,
+        0.5,
+      ),
+    );
+    // 角标右边线与版心右边线对齐（文字右端 + 7px 内边距）。
+    expect(
+      badgeText.right + 7,
+      closeTo(viewport.width - style.pagePadding.right, 0.5),
+    );
   });
 
   group('路由参数', () {

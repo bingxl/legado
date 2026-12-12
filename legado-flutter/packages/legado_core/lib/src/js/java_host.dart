@@ -25,7 +25,7 @@ import 'values.dart';
 /// ```
 JsHostObject createJavaObject({
   Object? Function(String url)? ajax,
-  Object? Function(String url)? get,
+  Object? Function(String url, Object? body, Object? headers)? get,
   Object? Function(String url, Object? body, Object? headers)? post,
   Object? Function(String url, Object? body, Object? headers)? connect,
   Object? Function(List<String> urls)? ajaxAll,
@@ -236,6 +236,20 @@ JsHostObject createJavaObject({
           final hex = md5.convert(utf8.encode(_argStr(args))).toString();
           return hex.substring(8, 24);
         },
+        // HMAC-SHA256：对齐原版 Hutool `SecureUtil.hmacSha256(key).digestHex(data)`。
+        // 哔咔(pica)等签名制站点每请求都要算 signature，属于通用加密原语，
+        // 与 md5Encode 同级放这里；密钥/算法等站点知识仍留在书源里。
+        // 入参：`hmacSha256Hex(key, data)`，两者都按 UTF-8 原文取字节。
+        'hmacSha256Hex': (args) {
+          if (args.length < 2) {
+            throw JsException('java.hmacSha256Hex 需要 key 和 data 两个参数');
+          }
+          final key = utf8.encode(_argStr([args[0]]));
+          final data = utf8.encode(_argStr([args[1]]));
+          return Hmac(sha256, key).convert(data).toString();
+        },
+        'sha256Hex': (args) =>
+            sha256.convert(utf8.encode(_argStr(args))).toString(),
         'hexEncodeToString': (args) {
           final bytes = utf8.encode(_argStr(args));
           return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
@@ -309,7 +323,8 @@ JsHostObject createJavaObject({
             if (get == null) {
               throw JsException('java.get(url, headers) 未接入网络层（rules 层需通过 createJavaObject(get:) 注入）');
             }
-            return get(_firstUrl(args));
+            // 注入签名统一为 (url, body, headers)；java.get 的第二参是 headers。
+            return get(_firstUrl(args), null, args[1]);
           }
           final key = args.isEmpty ? '' : jsToString(args[0]);
           // 内存优先（本次登录表单 / @put 显式值），再回退持久化缓存。

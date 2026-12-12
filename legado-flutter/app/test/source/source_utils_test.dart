@@ -169,6 +169,33 @@ void main() {
     });
   });
 
+  group('多选集合操作', () {
+    test('全选并入可见项，保留不可见的已选项', () {
+      // 已选 1 来自别的分组/搜索结果，全选当前可见（2、3）不能把它丢掉。
+      expect(SourceUtils.withAllSelected({1}, [2, 3]), {1, 2, 3});
+      expect(SourceUtils.withAllSelected(<int>{}, [2, 3]), {2, 3});
+    });
+
+    test('全选幂等', () {
+      expect(SourceUtils.withAllSelected({1, 2}, [1, 2]), {1, 2});
+    });
+
+    test('反选只翻转可见项，不可见项保持原状', () {
+      expect(SourceUtils.withInvertedSelection({1, 2}, [2, 3]), {1, 3});
+      expect(SourceUtils.withInvertedSelection(<int>{}, [1, 2]), {1, 2});
+    });
+
+    test('已全选可见项时反选等于清空可见项', () {
+      expect(SourceUtils.withInvertedSelection({1, 2, 3}, [1, 2]), {3});
+      expect(SourceUtils.withInvertedSelection({1, 2}, [1, 2]), isEmpty);
+    });
+
+    test('可见为空时三个操作都不改变已选', () {
+      expect(SourceUtils.withAllSelected({5}, const []), {5});
+      expect(SourceUtils.withInvertedSelection({5}, const []), {5});
+    });
+  });
+
   group('导入结果', () {
     test('汇总计数', () {
       final msg = SourceUtils.importSummary({

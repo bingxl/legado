@@ -290,7 +290,7 @@ M0 完成标志（三条都必须真跑）：
 | 现象 | 根因 | 处置 |
 | --- | --- | --- |
 | `Proxy failed to establish tunnel (502)` | 内网代理连不上 pub.dev | `PUB_HOSTED_URL=https://pub.flutter-io.cn` |
-| `Unsupported class file major version 69` | Flutter 用 Android Studio 自带 JBR（Java 25），Gradle 8.14 只支持到 21 | `android/gradle.properties` 钉 `org.gradle.java.home` 到 JDK 21 |
+| `Unsupported class file major version 69` | Gradle 8.14 及以前不支持 Java 25（本机 JBR 已是 25） | 已解决：升到 Gradle 9.2.1，daemon JVM 由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` 钉死，不再用 `org.gradle.java.home` 覆盖 |
 | `Failed to install ndk;28.2...` | `ndkVersion = flutter.ndkVersion` 指向未安装版本；本机 `ndk/27`、`ndk/28` 是下载中断的空壳目录 | app 显式 `ndkVersion = "29.0.14206865"`（本机唯一完整） |
 | `CMake '3.22.1' was not found` | **Flutter 3.38 对每个工程无条件调用 `forceNdkDownload()`**，把 `externalNativeBuild.cmake` 指向空 CMakeLists，逼 AGP 装 NDK，于是纯 Dart 工程也真的需要 CMake；本机 `cmake/3.22.1` 同样是空壳 | `pip install cmake==3.22.1` 的 wheel 解包进 `$ANDROID_HOME/cmake/3.22.1` + 写 `source.properties` |
 | `Could not find io.flutter:arm64_v8a_debug` | tuna 镜像没有 `download.flutter.io` 分支（404） | `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` |

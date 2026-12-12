@@ -46,8 +46,18 @@ Flutter 的 Android 构建走 Gradle，因此仍需 JDK 25；版本组合已实�
 | Gradle | 9.2.1 | Java 25 运行 Gradle 的最低要求是 9.1（由 Flutter Gradle 插件带入） |
 | Dart / Flutter | SDK ^3.10.0 | `legado-flutter/pubspec.yaml` 钉住；Flutter 3.38.3 与 Gradle 9 兼容 |
 
-- **daemon JVM 由仓库固定**：Flutter 宿主 `legado-flutter/app/android/gradle/gradle-daemon-jvm.properties`
-  （`toolchainVersion=25`）。`JAVA_HOME` 指向别的版本也不会偷偷换 JDK；换机器只需装任一 JDK 25。
+- **daemon JVM 由仓库固定，且只认一个 JDK**：Flutter 宿主
+  `legado-flutter/app/android/gradle/gradle-daemon-jvm.properties` 写
+  `toolchainVersion=25` + `toolchainVendor=ORACLE`。`gradle.properties` 里**不写**
+  `org.gradle.java.home`（两处声明并存时后者优先，会造出 "toolchain 要 25 / java.home 给 21"
+  的矛盾）。`JAVA_HOME` 指向别的版本也不会偷偷换 JDK。
+  - 钉 vendor 的原因：本机同时存在 Android Studio 自带的 JBR 25（JetBrains）与 Oracle JDK 25。
+    只写版本号时 Gradle 会复用已有 JBR daemon（版本相符、vendor 不限），于是两套 25 的 daemon
+    并存、来回重建；钉 ORACLE 后只认 Oracle 那一个。
+  - 换机器：装任一 Oracle JDK 25；若用其它发行版，把 `toolchainVendor` 改成对应枚举名
+    （ADOPTIUM / AMAZON / AZUL / MICROSOFT / JETBRAINS / TENCENT …）。
+  - Android Studio 里构建时，IDE 的 Gradle JDK 设置会覆盖上述 criteria，
+    需在 `Settings > Build > Build Tools > Gradle > Gradle JDK` 手动选同一个 JDK 25。
 - Android 模块的字节码目标保持在 17（D8/AGP 8.x 不认 class 69）；如构建报
   `Inconsistent JVM-target compatibility`，在 `legado-flutter/app/android/app/build.gradle.kts`
   显式钉 `jvmTarget = JVM_17`。Kotlin 原版的对应约束见 `upstream-original` 分支，本分支不再构建它。
@@ -61,7 +71,8 @@ Flutter 的 Android 构建走 Gradle，因此仍需 JDK 25；版本组合已实�
 cd legado-flutter
 dart pub get                         # workspace 统一取依赖
 dart test packages/legado_core       # 纯 Dart 内核全量测试（不需要 Flutter）
-dart run legado_cli:legado selftest  # CLI 冒烟；--help 看全部命令
+dart run legado_cli:legado info      # CLI 冒烟（内核装配成功才有输出）；--help 看全部命令
+dart run legado_cli:legado methods   # 列已注册方法（-d Source 按域过滤，域名首字母大写）
 
 cd app
 flutter test                         # Flutter 应用测试
@@ -110,6 +121,27 @@ flutter build windows --release      # Windows 桌面
 Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modules/web`、`cli/`）不在本分支，
 需要查阅时用顶部 worktree 方式拉取 `upstream-original` / `master`。
 
+## Skills（项目级作业指导）
+
+`.agents/skills/` 下有 6 个项目级 skill，任意 Agent 都可加载。它们给的是**顺序、关卡、
+可执行命令，以及"改错会怎么坏"**；静态事实仍以本文与各 `docs/` 为准，不重复。
+
+| Skill | 何时加载 |
+| --- | --- |
+| `legado-build-verify` | 打 APK、跑测试、analyze、装手机、Windows 构建、任何构建失败 |
+| `legado-align-upstream` | "原版是不是支持"、判断某限制是移植缺失还是有意偏离 |
+| `legado-core-module-dev` | 新增/修改内核 RPC 方法、service、DAO、表结构 |
+| `legado-rule-engine-dev` | 新增书源语法、修规则求值语义、规则不命中 |
+| `legado-reader-dev` | 阅读页布局/分页/滚动/跨章/进度/TTS/漫画 |
+| `legado-source-authoring` | 编写或调试书源、搜索 0 条、正文空、图片异常、CF 验证 |
+
+完整索引与"任务 → skill 组合"见 `.agents/skills/README.md`。两条硬规则：
+
+- **任何"原版是否支持"的问题，先加载 `legado-align-upstream`**。禁止在未读原版的情况下把
+  能力缺口解释成"既有语义限制"——本项目已因此返工过一次。
+- **改完代码按 `legado-build-verify` 跑基线**：core 全绿 + app 全绿 + 两侧 analyze 零 error，
+  缺一不算完成。
+
 ## Conventions
 
 - **临时文件统一放 `tmp/`**：任何调试、测试、验证、探针等动作产生的中间文件/临时文件
@@ -124,6 +156,27 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   正确做法：提供可由书源表达的通用机制（如 `header` 的 `@js:` 用 `java.get('书源自己的键')`），
   把"读哪个键 / 调哪个接口 / 匹配哪个类"交给书源规则决定；书源 JSON 放在 `sources/`，
   站点改动只改书源、不改代码。判断标准：一段逻辑若换个书源就不成立，它就不该出现在代码里。
+- **请求头只有一个合并点，三层 + 一条旁路**（HTTP 与图片同一套，改一处必查另一处）：
+  优先级由低到高是 ①软件默认（UA/Accept/Accept-Language，缺省按 URL origin 补 Referer）
+  → ②书源 `header` 的 `@js:`/`<js>` 动态求值 → ③书源 `header` 静态 JSON + 用户粘贴的请求头
+  （粘贴头在书源层内部最高）→ ④请求处声明（URL 尾部 `,{"headers":…}` / `java.get/post` 显式参数）。
+  合并实现只有 `LegadoHttpClient._buildHeaders`（`{..._defaultHeaders}` → `given` 逐项小写覆盖）
+  与 `parseImageUrl(baseHeaders:)` 两处，**必须大小写不敏感**。
+- **WebView 回导的内容不是一层，按三类分别落位**（网页登录/过验证之后）：
+  `cookie` → `CookieStore`，不参与覆盖链，在 `_buildHeaders` 末尾 `mergeCookieHeaders(显式, store)`
+  合并且**同名显式优先**（导入时会 `removeAll` 整站 + 删粘贴头的 `Cookie` 行，避免旧会话顶掉新登录态）；
+  `UA` → `ChallengeState._uaOverrides`（按 host，子域回退父域），是**唯一压过"请求处声明头"的例外**，
+  理由见 `browserSafeHeaders` 注释（UA 与 Client Hints 一体，`cf_clearance` 绑 UA）；
+  `localStorage` token → `caches` 表 `v_<sourceUrl>_<key>`，只能由书源 `@js:` 读到，等于第②层。
+  **图片链路不吃回导的 UA/cookie**（仅吃第①②③④层），需要时由书源在图片 URL 尾部显式声明头。
+- **正文 `<img>` 取 src 只走 `util/html_img.dart` 的 `scanImgTags`**（等价原版
+  `AppPattern.imgPattern`）。原版支持 `<img src="URL,{"headers":{…}}">` 这种值里带裸双引号
+  的写法；属性正则（`src="([^"]*)"`）会在第一个内层引号处截断成 `…,{`，还会把后续标签
+  一起吞掉（症状：图片少几张、正文尾部内容丢失）。已改的出口：领域抓取
+  （`source_fetch_service` 正文链路）、EPUB 导出（`epub_writer` 必须先归一化 src 再
+  `parseFragment`）、App 正文压平（`html_text`）。**新增任何解析正文 HTML 的出口都要复用
+  它**。正文规则求值必须 `getStringUnescaped`（原版 `getString(rule, unescape=false)`），
+  处理完图片再统一 `htmlUnescape4`，顺序错了同样会截断。
 - `legado_core` 禁止 import flutter（CI/测试强制）；内核与 UI 之间的调用走统一 RPC 入口。
 - Commit messages follow Commitizen conventional format。
 - 书源字段语义见 `legado-flutter/docs/书源字段表.md`（含图片解密附录）。

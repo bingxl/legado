@@ -12,24 +12,46 @@ import '../reader_style.dart';
 import '../tap_zone.dart';
 import 'reader_page_content.dart';
 
-/// 滚动模式：对齐原版 `ReadView` + `ContentTextView` 的滚动模型重写。
+/// 跨进还没分页好的邻章时先铺的一页（原版 `TextPage(title).format()` 的加载页）。
+///
+/// 有了它，滚到章界就不会「停住等正文」：和原版一样先滚进去，正文到了再换成真实
+/// 分页。没有它只能在边界上刹车 —— 手感是「卡一下、还得再拖一次」。
+const PageSlice _loadingPage = PageSlice(
+  index: 0,
+  blocks: [
+    PageBlock(
+      paragraphIndex: 0,
+      text: '正在加载…',
+      endsParagraph: false,
+      offset: 0,
+    ),
+  ],
+  startOffset: 0,
+);
+
+/// 滚动模式：逐条对齐原版 `ScrollPageDelegate` + `ContentTextView` 的滚动模型。
 ///
 /// 原版没有列表控件，滚动状态只有两个量：
 ///   - `pageIndex`：当前页在章内的下标；
-///   - `pageOffset`：当前页顶相对视口顶的偏移，范围 `(-页高, 0]`。
-///     向下读（前翻）时变负，屏幕同时露出当前页尾部与下一页头部；
-///     向上读（回翻）时向 0 靠近，到 0 还继续就是回翻到上一页。
+///   - `pageOffset`：当前页顶相对**版心顶端**的偏移，范围 `(-本页高度, 0]`。
 ///
-/// 换页/换章都只有两步（原版 `ContentTextView.scroll`）：
-///   1. `offset < -页高` → 前进一页，并把**旧页高**加回 `offset`；
-///   2. `offset > 0` → 后退一页，并把旧页高从 `offset` 里减掉。
-/// 跨章复用同一套补偿，所以「翻过章末」与「翻过页底」在视觉上是同一件事，
-/// 不需要把邻章塞进列表的「衔接页」补丁。
+/// 而「页高」不是版心高：`TextPage.height` 是排版累积出的内容高度（`durY`），满页
+/// 也常略低于版心，章末那页更矮。原版 `drawPage` 把当前页、下一页、下下页按**各自
+/// 的页高**首尾相接画出来，滚动补偿量也用正在离开/正在进入的那一页的页高：
 ///
-/// 上一版用 ListView 实现：绝对像素偏移与 `pageIndex` 是两套真值，换章时还得
-/// 往列表头尾插邻章页并补偿偏移。正文异步到达、页数恰好相同、惯性动画跨过
-/// 换章，都会让这两套真值脱钩——表现就是「菜单显示第 1 页、画面停在第 20 多页」。
-/// 现在只有一套真值；`controller` 的章/页变化只用来**采纳**，不再用来**对齐**。
+///   - 章内换页：`offset += 旧页高`（前进）/ `offset -= 新页高`（后退）；
+///   - 跨章前进：`offset += 上一章末页高`，新章首页顶紧贴旧页底 —— 无缝；
+///   - 跨章后退：`offset -= 上一章末页高`（此时它已经是新当前页）。
+///
+/// 也就是说**跨章与跨页在原版里是同一件事**，没有任何「衔接页」补丁。要让这个公式
+/// 成立，唯一的条件是邻章的整章分页已经算好 —— 原版靠常驻 `prevTextChapter` /
+/// `nextTextChapter` 满足它，这里靠 [ReaderController.chapterPages] 预取 + 记忆化。
+///
+/// 换章时序也照原版：`ReadBook.moveToNextChapter` 是**同步**把 `curTextChapter`
+/// 换成 `nextTextChapter` 的（`upContentInPlace = false` 时连视图刷新都不做），
+/// 只有邻章还没加载时才异步补。所以这里也是「视图先换画面、controller 跟随」，
+/// 由 [_requestFollow] 把 controller 的当前章搬过来（不改视图落点）。上一版反过来
+/// ——等 controller 提交完才允许跨章——表现就是越过章界后立刻往回拖会卡住不动。
 class ReaderScrollView extends StatefulWidget {
   const ReaderScrollView({
     super.key,
@@ -38,9 +60,11 @@ class ReaderScrollView extends StatefulWidget {
     required this.menuVisible,
     required this.onTapCenter,
     this.onBoundary,
+    this.footerTrailingInset = 0,
     this.onImageDoubleTap,
     this.localImagePath,
     this.imageTransform,
+    this.imageSourceHeaders,
   });
 
   final ReaderController controller;
@@ -48,8 +72,11 @@ class ReaderScrollView extends StatefulWidget {
   final bool menuVisible;
   final VoidCallback onTapCenter;
 
-  /// 到第一章开头 / 最后一章末尾还继续拖时回调（1=向后，-1=向前）。
+  /// 到全书第一章开头 / 最后一章末尾还继续拖时回调（1=向后，-1=向前）。
   final ValueChanged<int>? onBoundary;
+
+  /// 页脚右端预留宽度：右下角进度角标取代了页脚页码（见 [ReaderPageContent.footerTrailingInset]）。
+  final double footerTrailingInset;
 
   /// 双击正文插图：打开全屏看图。
   final ValueChanged<String>? onImageDoubleTap;
@@ -60,6 +87,9 @@ class ReaderScrollView extends StatefulWidget {
   /// 插图的像素变换查询（ReaderController.planOf）。
   final ImageTransformResolver? imageTransform;
 
+  /// 插图的书源层请求头（ReaderController.imageHeadersOf）。
+  final Map<String, String> Function(String url)? imageSourceHeaders;
+
   @override
   State<ReaderScrollView> createState() => ReaderScrollViewState();
 }
@@ -68,39 +98,51 @@ class ReaderScrollViewState extends State<ReaderScrollView>
     with TickerProviderStateMixin {
   // ------------------------------------------------------------ 滚动真值
 
-  /// 正在展示的章号与分页。可能领先于 controller：本视图刚滚过章末、正文还在
-  /// 抓取时，用它预取的边界页顶上（见 [_crossNext]）。
+  /// 正在展示的章号与分页。
+  ///
+  /// 可以领先于 controller：跨过章界的那一帧视图就换成邻章分页了，controller 要等
+  /// 一次异步提交才跟上（见 [_requestFollow]）。领先期间以视图为准。
   int _chapter = 0;
   List<PageSlice> _pages = const [];
   int _pageCount = 0;
   String _title = '';
   int _pageIndex = 0;
 
-  /// 当前页顶相对视口顶的偏移（原版 `pageOffset`），恒在 `[-_h, 0]`。
+  /// 当前页顶相对版心顶的偏移（原版 `pageOffset`），恒在 `[-_curHeight, 0]`。
   double _offset = 0;
 
-  /// 一页的高度。分页时版心固定，因此页高等同视口高（原版末页可矮，
-  /// 这里统一按满页处理，滚动公式才能只有一支）。
+  /// 版心高度（`ReaderStyle.contentSize(viewport).height`）。
+  ///
+  /// 原版 `ChapterProvider.visibleHeight` 就是这个值：视口扣掉页边距与页脚。
+  /// 页内偏移、页高上限、末尾页的极限位置全部以它为准。
   double _h = 0;
 
-  /// `_pages` 只是邻章的一张边界页（正文未到）。此时不能继续换页/换章。
-  bool _tempChapter = false;
+  /// 当前窗口是「还没分页好的邻章」的占位加载页。
+  ///
+  /// 只有这一种状态会拒绝继续跨章（再往下就是更远的章，连正文都还没发请求）。
+  bool _placeholder = false;
 
-  /// 本视图滚过去、正在加载的章号。用来区分「自己滚过去的」和
-  /// 「菜单/进度条/朗读从外部切过来的」：前者保留落点，后者回到指定页。
-  int? _pendingChapter;
+  /// 视图最后一次向 controller 请求过的章号。
+  ///
+  /// 用来区分 controller 那次广播是「自己跨章的回声」（保留视图落点）还是
+  /// 「外面发起的换章」（菜单 / 目录 / 朗读 / 进度条 → 采纳它的页码）。
+  int? _requestedChapter;
 
-  /// 邻章的边界页，跨章时直接顶上，画面不跳。
-  ChapterEdge? _edgePrev;
-  ChapterEdge? _edgeNext;
-  final Set<int> _edgePending = {};
+  /// 邻章的整章分页，跨章时直接顶上，画面不跳。
+  ChapterPages? _prevPages;
+  ChapterPages? _nextPages;
+  final Set<(int, int)> _edgePending = {};
 
   /// 渲染过的页 Widget 实例。滚动时每帧都要重建 `Stack`，但页内容只要拿到
   /// 同一个实例，Flutter 就会跳过子树更新 —— 否则每帧重排整页文字。
   final Map<String, Widget> _pageCache = {};
-  static const int _pageCacheLimit = 64;
 
-  static const int _maxHops = 8;
+  /// 页实例缓存上限：跨章时**不**清空（跨章那一帧「原来的下一页」就是「现在的
+  /// 当前页」，键不变才能不重建子树），改为按插入序淘汰。24 ≈ 三章的可见页。
+  static const int _maxCachedPageWidgets = 24;
+
+  /// 一次 `_scrollBy` 最多归一化几次（正常手势每帧只跨 0~1 页）。
+  static const int _maxHops = 16;
 
   // ------------------------------------------------------------ 手势与动画
 
@@ -122,12 +164,6 @@ class ReaderScrollViewState extends State<ReaderScrollView>
   double _animTotal = 0;
   double _animLast = 0;
 
-  /// 本次平滑滚动已经跨过章：剩余位移作废。
-  ///
-  /// 跨章后可用的只有预取的那一页，继续把剩下的动画位移喂进去会让新章
-  /// 被多推一屏（原版 `nextPageByAnim` 的语义就是「正好翻一屏」）。
-  bool _animStopRequested = false;
-
   /// 边界提示的节流：一次长拖会连续触发几十次「到底了」。
   DateTime _boundaryAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -136,11 +172,10 @@ class ReaderScrollViewState extends State<ReaderScrollView>
     super.initState();
     _adoptFromController();
     widget.controller.addListener(_onControllerChanged);
-    // 首帧之后再预取邻章：`edgePage` 依赖版心尺寸，构建期还没有。
+    // 首帧之后再预取邻章：`chapterPages` 依赖控制器已拿到版心尺寸。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _ensureEdge(1);
-      if (_pageIndex <= 2) _ensureEdge(-1);
+      unawaited(_prefetch());
     });
   }
 
@@ -153,269 +188,336 @@ class ReaderScrollViewState extends State<ReaderScrollView>
     super.dispose();
   }
 
+  // ------------------------------------------------------------ 页高
+
+  /// 一页的实际高度（原版 `textPage.height`）。
+  ///
+  /// `PageSlice.height` 是分页阶段算出的内容高度；为 0 表示拿不到（测试里手写的
+  /// 页），此时回落到版心高。上限夹版心：内容永远不会比版心更高。
+  double _heightOf(PageSlice page) {
+    final h = page.height;
+    if (h <= 0) return _h;
+    return h > _h ? _h : h;
+  }
+
+  double get _curHeight => _pages.isEmpty ? _h : _heightOf(_pages[_pageIndex]);
+
   // ------------------------------------------------------------ 采纳 controller 状态
 
-  /// 把 controller 的当前章完整采纳为视图状态。
-  ///
-  /// 页码直接取 `controller.pageIndex`：视口变化、改字号引起的重排，
-  /// `ReaderController._repaginate` 内部已经按「原页首字符偏移」换算过了，
-  /// 视图这边再算一次只会两套口径打架。
+  /// 把 controller 的当前章完整采纳为视图状态（外部换章：菜单 / 目录 / 朗读）。
   void _adoptFromController() {
     final controller = widget.controller;
     _chapter = controller.chapterIndex;
     _pages = controller.pages;
     _pageCount = _pages.length;
     _title = controller.chapterTitle;
-    _tempChapter = false;
-    _pendingChapter = null;
+    _placeholder = false;
+    _requestedChapter = null;
     _pageIndex = controller.pageIndex.clamp(0, math.max(0, _pageCount - 1));
     _offset = 0;
     _pageCache.clear();
+    _prevPages = null;
+    _nextPages = null;
   }
 
   void _onControllerChanged() {
     if (!mounted) return;
     final controller = widget.controller;
     // 正文没到（章号仍是旧的）时内容还是上一章的：此刻采纳会把画面拉回旧章，
-    // 也正是上一版「换章先跳到旧页码」的来源。等数据到齐那一次广播再换。
+    // 也正是「换章先跳到旧页码」的来源。等数据到齐那一次广播再换。
     if (controller.chapterLoading) return;
-    // 本视图刚滚过章边界、整章还在抓：此时 controller 的章号仍是**旧章**，
-    // 若被别的广播（改字号重排、图片索引变化）带到下面的分支，就会把画面
-    // 一秒钟前刚跨过去的新章又拉回旧章。只认「目标章到齐」那一次。
-    if (_tempChapter && controller.chapterIndex != _pendingChapter) return;
 
     if (controller.chapterIndex == _chapter) {
-      _adoptSameChapter();
-    } else if (controller.chapterIndex == _pendingChapter) {
-      _adoptPendingChapter();
+      // controller 跟上了：既可能是「自己跨章的回声」，也可能是同章重排
+      // （改字号 / 转屏），还可能是跳页。三者的落点处置不同，用 `_requestedChapter`
+      // 区分 —— 只有「视图自己跨过去的那一章」才把视图页码写回去。
+      final echo = _requestedChapter == _chapter;
+      _requestedChapter = null;
+      _adoptControllerPages(echo: echo);
+    } else if (_requestedChapter != null &&
+        controller.chapterIndex == _requestedChapter) {
+      // 请求的那一章落地了，但视图又滚走了：重新对齐一次请求就行，
+      // 落点仍以视图为准（`_loadToken` 会丢弃被取代的那次加载）。
+      _requestedChapter = null;
+      _requestFollow();
     } else {
-      // 外部换章（菜单 / 进度条 / 朗读）：落到 controller 指定的页。
+      // 停在一个视图既没在显示、也没请求过的章：外面发起的换章（菜单 / 目录 /
+      // 朗读），或者视图还压着别的请求 —— 都以 controller 为准。
       _adoptFromController();
-      _dropEdges();
-      _ensureEdge(1);
-      _ensureEdge(-1);
+      unawaited(_prefetch());
     }
     setState(() {});
   }
 
-  /// 同章：没有重排就直接返回，否则跟随 controller 重新分页后的页码。
-  void _adoptSameChapter() {
-    final controller = widget.controller;
-    if (identical(controller.pages, _pages) && !_tempChapter) return;
-    _pages = controller.pages;
-    _pageCount = _pages.length;
-    _title = controller.chapterTitle;
-    _pageIndex = controller.pageIndex.clamp(0, math.max(0, _pageCount - 1));
-    _tempChapter = false;
-    _pageCache.clear();
-  }
-
-  /// 本视图滚过去的那一章，正文到齐：位置保持（此时就在首页/末页顶部）。
-  void _adoptPendingChapter() {
-    final controller = widget.controller;
-    _chapter = controller.chapterIndex;
-    _pages = controller.pages;
-    _pageCount = _pages.length;
-    _title = controller.chapterTitle;
-    _pageIndex = controller.pageIndex.clamp(0, math.max(0, _pageCount - 1));
-    _tempChapter = false;
-    _pendingChapter = null;
-    // 保留偏移：回翻跨章时它是 `-页高 + ε`（末页只露出底部 ε），
-    // 归零等于把画面往上顶 ε —— 快速拖动时这一步就是一次可见的跳动。
-    if (_h > 0) _offset = _offset.clamp(-_h, 0.0);
-    _pageCache.clear();
-    _ensureEdge(1);
-    _ensureEdge(-1);
-  }
-
-  void _dropEdges() {
-    _edgePrev = null;
-    _edgeNext = null;
-  }
-
-  /// 预取邻章的边界页（异步、按方向去重）。
+  /// controller 落在视图这一章上：换用它的分页实例，但**保留视图落点**。
   ///
-  /// 只在 controller 与视图同一章且不在加载时才发：`edgePage` 是按 controller
-  /// 的当前章算的，视图领先于它时拿到的会是「自己」。
-  Future<void> _ensureEdge(int dir) async {
+  /// `paginate` 是纯函数，邻章预分页与 controller 提交的分页逐块一致，所以只要
+  /// 「页数 + 当前页首字符偏移」对得上就说明是同一份版面，页码与页内偏移都不用动。
+  /// 对不上（占位加载页、改了字号、转屏）才回落到 controller 的页码。
+  ///
+  /// [echo] 为 true 表示「这次提交是视图自己跨章的回声」：视图领先于 controller，
+  /// 提交后要把视图页码写回去。为 false（跳页 / 同章重排 / 外面换章）时**绝不能**
+  /// 写回 —— 那会把 controller 刚设好的页码用视图的旧值覆盖掉（菜单跳页会失效）。
+  void _adoptControllerPages({required bool echo}) {
     final controller = widget.controller;
-    if (controller.chapterLoading ||
-        controller.chapterIndex != _chapter ||
-        _tempChapter) {
+    final pages = controller.pages;
+    final wasPlaceholder = _placeholder;
+    _placeholder = false;
+    if (pages.isEmpty) {
+      // 空章（被屏蔽 / 无正文）：保留原样，提示由 ReaderPage 负责。
       return;
     }
-    if ((dir < 0 ? _edgePrev : _edgeNext) != null) return;
-    if (!_edgePending.add(dir)) return;
+    final keep =
+        !wasPlaceholder &&
+        _pageCount == pages.length &&
+        _pageIndex < pages.length &&
+        pages[_pageIndex].startOffset == _pages[_pageIndex].startOffset;
+    _pages = pages;
+    _pageCount = pages.length;
+    _title = controller.chapterTitle;
+    if (keep) {
+      if (_h > 0) _offset = _offset.clamp(-_curHeight, 0.0);
+    } else {
+      _pageIndex = controller.pageIndex.clamp(0, math.max(0, _pageCount - 1));
+      // 占位加载页或重排：旧的页内偏移没有意义（原版改排版也 resetPageOffset）。
+      _offset = 0;
+    }
+    // 同一份版面（`keep`）不重建页子树：这是跨章提交那一帧，重建三页文字会掉帧，
+    // 而邻章插图的磁盘路径已经能通过 `imagePathOf` 借到，不会退化成走网络。
+    if (!keep) _pageCache.clear();
+    if (echo) _noteScrollPage();
+    unawaited(_prefetch());
+  }
+
+  /// 让 controller 的「当前章」搬到视图正在显示的这一章（原版同步换 `curTextChapter`）。
+  ///
+  /// 每次跨章都无条件报一次：视图来回跨章时 controller 里可能还压着上一次的请求
+  /// （`chapterLoading`），只报「章号不同」会漏掉「视图又跨回来了、旧请求必须作废」
+  /// 这一种 —— 那次请求晚一步提交，画面就被拽到用户已经离开的章。请求是幂等的，
+  /// `_loadToken` 会让除最后一次以外的全部作废。
+  void _requestFollow() {
+    final controller = widget.controller;
+    if (controller.chapterIndex == _chapter && !controller.chapterLoading) {
+      _requestedChapter = null;
+      return;
+    }
+    _requestedChapter = _chapter;
+    // 页码按当前页的首字符偏移换算：`paginate` 是纯函数，换算出来的就是视图
+    // 停着的那一页，controller 的页码 / 进度 / 菜单标题因此与画面一致。
+    final offset = _pages.isEmpty
+        ? 0
+        : _pages[_pageIndex.clamp(0, _pageCount - 1)].startOffset;
+    unawaited(controller.followScroll(_chapter, offset));
+  }
+
+  // ------------------------------------------------------------ 邻章预取
+
+  /// 预取视图当前章两侧的邻章分页。
+  ///
+  /// 原版常驻 prev/next 两个 `TextChapter`，所以「跨章」是纯计算；这里靠它把同样的
+  /// 条件准备好。下一个先取（阅读方向），前一个随后 —— 分页是同步 CPU 活，
+  /// 串行至少不会把两章的重排压在同一帧里。
+  Future<void> _prefetch() async {
+    if (_placeholder) return;
     final from = _chapter;
+    await _ensureEdge(from, 1);
+    if (!mounted || _chapter != from || _placeholder) return;
+    await _ensureEdge(from, -1);
+  }
+
+  /// 取 [chapterIndex] 的某个方向邻章分页，存进 [_prevPages] / [_nextPages]。
+  ///
+  /// 按 (章号, 方向) 去重：滚动过程中每次 `_maybePrefetch` 都会调到这里，
+  /// 不缓存会把同一章反复分页。
+  Future<void> _ensureEdge(int chapterIndex, int dir) async {
+    final controller = widget.controller;
+    final target = controller.neighborChapter(chapterIndex, dir);
+    if (target == null) return;
+    if (chapterIndex == _chapter && (dir < 0 ? _prevPages : _nextPages) != null) {
+      return;
+    }
+    final key = (chapterIndex, dir);
+    if (!_edgePending.add(key)) return;
     try {
-      final edge = await controller.edgePage(dir);
-      if (!mounted || _chapter != from) return;
-      if (edge == null) return;
-      if (dir < 0 ? _edgePrev != null : _edgeNext != null) return;
+      final pages = await controller.chapterPages(target);
+      if (!mounted || pages == null) return;
+      // 已经滚到别的章：这份预取对当前窗口没用（新章会自己再取）。
+      if (_chapter != chapterIndex || _placeholder) return;
       setState(() {
         if (dir < 0) {
-          _edgePrev = edge;
+          _prevPages = pages;
         } else {
-          _edgeNext = edge;
+          _nextPages = pages;
         }
       });
     } finally {
-      _edgePending.remove(dir);
+      _edgePending.remove(key);
     }
   }
 
-  /// 距章边界还剩几页时提前预取，正常阅读到边界时边界页已在手。
+  /// 距章边界还剩几页时补一次预取（预取失败 / 中途被丢弃时兜底）。
   static const int _prefetchPages = 2;
 
   void _maybePrefetch() {
-    if (_tempChapter) return;
-    if (_pageIndex <= _prefetchPages) _ensureEdge(-1);
-    if (_pageCount - 1 - _pageIndex <= _prefetchPages) _ensureEdge(1);
+    if (_placeholder) return;
+    if (_pageIndex <= _prefetchPages && _prevPages == null) {
+      unawaited(_ensureEdge(_chapter, -1));
+    }
+    if (_pageCount - 1 - _pageIndex <= _prefetchPages && _nextPages == null) {
+      unawaited(_ensureEdge(_chapter, 1));
+    }
   }
 
   // ------------------------------------------------------------ 滚动核心
 
   /// 原版 `ContentTextView.scroll(mOffset)`。
   ///
-  /// 一次手势/惯性可能滚过好几页，所以用循环把偏移归一化到 `[-_h, 0]`。
-  /// 跨章只允许跨一次：跨过去之后可用内容只有预取的那一页。
+  /// 一轮判定与一次归一化，循环只是把「一次手势滚过多页」摊平成多次，公式与
+  /// 原版逐条对应（含三处边界钳制）。原版每次 MotionEvent 只归一化一步，这里
+  /// 用循环是因为惯性动画每帧的位移可能大于一页。
   void _scrollBy(double dy) {
     if (dy == 0 || _h <= 0 || _pages.isEmpty) return;
     var off = _offset + dy;
     var page = _pageIndex;
-    var changed = false;
     var hops = 0;
 
-    while (off > 0 && hops++ < _maxHops) {
-      if (!_tempChapter && page > 0) {
-        page -= 1;
-        off -= _h;
-        changed = true;
-        continue;
-      }
-      if (_crossPrev()) {
-        page = _pageIndex;
-        // 跨章沿用「减掉旧页高」的补偿：屏幕上方那 ε 仍是上一章末页的底部，
-        // 下半屏由留在 [_edgeNext] 的「刚离开那一章首页」补齐，画面完全连续。
-        off -= _h;
-        changed = true;
-        // 继续归一化：拖得比一屏还多时剩余位移要落到新章里，
-        // 临时章挡不住的部分由下一圈收敛到 0。
-        continue;
-      }
-      off = 0;
-      _stopAtBoundary(-1);
-      break;
-    }
+    while (hops++ < _maxHops) {
+      final pageH = _heightOf(_pages[page]);
+      final hasPrev = page > 0 || _hasPrev;
+      final hasNext = page < _pageCount - 1 || _hasNext;
 
-    // 注意是 `<=`：`off` 恰好等于一页高时，当前页已经整页滚出视口，
-    // 若还留着 `pageIndex` 不前进，页码就会比画面慢一页。
-    while (off <= -_h && hops++ < _maxHops) {
-      if (!_tempChapter && page < _pageCount - 1) {
-        page += 1;
-        off += _h;
-        changed = true;
-        continue;
-      }
-      if (_crossNext()) {
-        page = _pageIndex;
+      // ① 全书第一页继续往上：停在顶端。
+      if (!hasPrev && off > 0) {
         off = 0;
-        changed = true;
-      } else {
-        // 停在「页底对齐」：屏幕上接着显示下一页（章末则是下一章首页）。
-        off = -_h;
-        _stopAtBoundary(1);
+        _stopScroll(-1);
+        break;
+      }
+      // ② 全书最后一页继续往下：原版 `pageOffset = min(0, visibleHeight - height)`，
+      //    末页下方没有内容可露，于是钳回 0（这一页不再随手指移动）。
+      //    占位加载页不算「最后一页」：它下面还有正文，只是还没到。
+      if (!hasNext && !_placeholder && off < 0 && off + pageH < _h) {
+        off = math.min(0.0, _h - pageH);
+        _stopScroll(1);
+        break;
+      }
+      // ③ 越过页顶：后退一页，减掉**新当前页**的高（原版 pageOffset -= textPage.height，
+      //    此时 textPage 已经是新的那一页）。
+      if (off > 0) {
+        if (page > 0) {
+          page -= 1;
+          off -= _heightOf(_pages[page]);
+          continue;
+        }
+        if (_crossPrev()) {
+          page = _pageIndex;
+          off -= _heightOf(_pages[page]);
+          continue;
+        }
+        off = 0;
+        _stopScroll(-1);
+        break;
+      }
+      // ④ 越过页底：前进一页，加回**正在离开的那一页**的高（原版先把
+      //    textPage.height 存进局部变量，再 moveToNext 并 pageOffset += height）。
+      if (off < -pageH) {
+        if (page < _pageCount - 1) {
+          page += 1;
+          off += pageH;
+          continue;
+        }
+        if (_crossNext()) {
+          page = _pageIndex;
+          off += pageH;
+          continue;
+        }
+        off = -pageH;
+        _stopScroll(1);
+        break;
       }
       break;
     }
 
-    _offset = off;
-    if (changed) {
-      _pageIndex = page;
-      if (_pageCache.length > _pageCacheLimit) _pageCache.clear();
-    }
+    // 归一到合法区间：只有「一次喂进超过 _maxHops 页」这种合成场景才会越界。
+    _pageIndex = page;
+    _offset = off.clamp(-_curHeight, 0.0);
     _markGliding();
     setState(() {});
     _noteScrollPage();
     _maybePrefetch();
   }
 
-  /// 滚过章末：用预取的「下一章第一页」顶上，再异步抓整章正文。
+  /// 当前章之前还有内容（还要再往前才是更远的一章 / 全书开头）。
+  bool get _hasPrev =>
+      !_placeholder && widget.controller.hasChapterBefore(_chapter);
+
+  /// 当前章之后还有内容。
+  bool get _hasNext =>
+      !_placeholder && widget.controller.hasChapterAfter(_chapter);
+
+  /// 滚过章末：换成下一章的整章分页。
+  ///
+  /// 分页已经在手就直接换（纯计算，和章内换页一样）；还没算好就铺占位加载页，
+  /// 等正文到齐由 controller 提交时换成真实分页 —— 原版 `moveToNextChapter` 在
+  /// `nextTextChapter == null` 时也是先 `upContent()` 出加载页、再 `loadContent`。
+  /// **不在这里刹车**，否则「快速上拉跨章」会停在边界上等网络。
   bool _crossNext() {
-    final controller = widget.controller;
-    if (_tempChapter ||
-        _pages.isEmpty ||
-        controller.chapterLoading ||
-        controller.chapterIndex != _chapter) {
-      return false;
-    }
-    final edge = _edgeNext;
-    if (edge == null) {
-      unawaited(_ensureEdge(1));
-      return false;
-    }
-    // 刚离开的那一页正好是「上一页」，留作对侧边界：往回滚时立即能回去。
-    _edgePrev = ChapterEdge(
+    if (_pages.isEmpty || _placeholder) return false;
+    final next = widget.controller.neighborChapter(_chapter, 1);
+    if (next == null) return false;
+    final edge = _nextPages;
+    // 刚离开的这一章留作对侧邻章：往回滚时立即能回去，不用重新分页。
+    _prevPages = ChapterPages(
       chapterIndex: _chapter,
       title: _title,
-      page: _pages.last,
-      pageCount: _pageCount,
+      pages: _pages,
     );
-    _chapter = edge.chapterIndex;
-    _title = edge.title;
-    _pages = [edge.page];
-    _pageCount = edge.pageCount;
+    _chapter = next;
+    _title = edge?.title ?? widget.controller.chapterTitleOf(next);
+    _placeholder = edge == null;
+    _pages = edge?.pages ?? const [_loadingPage];
+    _pageCount = _pages.length;
     _pageIndex = 0;
-    _tempChapter = true;
-    _pendingChapter = edge.chapterIndex;
-    _edgeNext = null;
-    _offset = 0;
-    _pageCache.clear();
-    _animStopRequested = true;
-    unawaited(controller.nextChapter(notifyStart: false));
+    _nextPages = null;
+    _requestFollow();
+    if (_placeholder) return true;
+    unawaited(_prefetch());
     return true;
   }
 
-  /// 滚过章首：用预取的「上一章最后一页」顶上。
+  /// 滚过章首：换成上一章的整章分页，落到末页。
+  ///
+  /// 上一章的分页还没到手时这里**不铺加载页**：往回翻时靠底部的补偿量把上一章
+  /// 的页顶推到屏幕上方，加载页只有最下面几十像素露在屏幕里，看到的是一片空白
+  /// —— 还不如先停在章首。分页预取随即就到，再拖一次就接上了。
   bool _crossPrev() {
-    final controller = widget.controller;
-    if (_tempChapter ||
-        _pages.isEmpty ||
-        controller.chapterLoading ||
-        controller.chapterIndex != _chapter) {
-      return false;
-    }
-    final edge = _edgePrev;
+    if (_pages.isEmpty || _placeholder) return false;
+    final prev = widget.controller.neighborChapter(_chapter, -1);
+    if (prev == null) return false;
+    final edge = _prevPages;
     if (edge == null) {
-      unawaited(_ensureEdge(-1));
+      unawaited(_ensureEdge(_chapter, -1));
       return false;
     }
-    _edgeNext = ChapterEdge(
+    _nextPages = ChapterPages(
       chapterIndex: _chapter,
       title: _title,
-      page: _pages.first,
-      pageCount: _pageCount,
+      pages: _pages,
     );
-    _chapter = edge.chapterIndex;
+    _chapter = prev;
     _title = edge.title;
-    _pages = [edge.page];
-    _pageCount = edge.pageCount;
-    // 临时章只有这一页；逻辑页码由 controller 就绪后接管（= pageCount-1）。
-    _pageIndex = 0;
-    _tempChapter = true;
-    _pendingChapter = edge.chapterIndex;
-    _edgePrev = null;
-    _offset = 0;
-    _pageCache.clear();
-    _animStopRequested = true;
-    unawaited(controller.prevChapter(notifyStart: false));
+    _pages = edge.pages;
+    _pageCount = _pages.length;
+    _pageIndex = _pageCount - 1;
+    _prevPages = null;
+    _requestFollow();
+    unawaited(_prefetch());
     return true;
   }
 
-  /// 只写页码不广播（原版也是滚动过程中只更新进度，不重排）。
+  /// 只写页码不广播（原版滚动过程中也只更新进度，不重排）。
   void _noteScrollPage() {
     final controller = widget.controller;
-    if (_tempChapter ||
+    if (_placeholder ||
         controller.chapterLoading ||
         controller.chapterIndex != _chapter) {
       return;
@@ -444,11 +546,10 @@ class ReaderScrollViewState extends State<ReaderScrollView>
 
   /// 到边界：停下并给一次提示（节流，避免长拖连发几十条）。
   ///
-  /// 临时章（刚跨过去、正文还在抓）不算边界：那时滚不动是因为只有一张
-  /// 边界页可用，不是真的到了全书首尾，提示会误导。
-  void _stopAtBoundary(int dir) {
+  /// 只处理「真的没有下一章」：占位加载页还在等正文，不是到头了。
+  void _stopScroll(int dir) {
     _abortScroll();
-    if (_tempChapter) return;
+    if (_placeholder || _hasPrev || _hasNext) return;
     final now = DateTime.now();
     if (now.difference(_boundaryAt) < const Duration(milliseconds: 700)) return;
     _boundaryAt = now;
@@ -498,24 +599,19 @@ class ReaderScrollViewState extends State<ReaderScrollView>
   /// 平滑滚动 [total]（正=回翻，负=前翻）。
   ///
   /// 用曲线差分逐帧喂 [_scrollBy]：被边界挡住时剩余距离自然作废，
-  /// 视觉上就是「滑到边界停住」；跨章时由 `_animStopRequested` 提前收尾。
+  /// 视觉上就是「滑到边界停住」。跨章时**不截断**剩余位移——邻章内容齐备，
+  /// 位移继续落到新章里，和拖动/惯性跨章的手感一致。
   Future<void> _animateScroll(
     double total, {
     Duration duration = const Duration(milliseconds: 220),
   }) async {
     if (total == 0) return;
     _abortScroll();
-    _animStopRequested = false;
     final anim = _anim ??= AnimationController(vsync: this);
     anim.duration = duration;
     _animTotal = total;
     _animLast = 0;
     void step() {
-      if (_animStopRequested) {
-        _animStopRequested = false;
-        if (anim.isAnimating) anim.stop();
-        return;
-      }
       final value = _animCurve.transform(anim.value);
       final delta = (value - _animLast) * _animTotal;
       _animLast = value;
@@ -547,8 +643,13 @@ class ReaderScrollViewState extends State<ReaderScrollView>
   @visibleForTesting
   double get debugOffset => _offset;
 
+  /// 当前窗口是不是还没分页好的邻章的占位加载页。
   @visibleForTesting
-  bool get debugTempChapter => _tempChapter;
+  bool get debugPlaceholder => _placeholder;
+
+  /// 测试用：当前页高（原版 `textPage.height`），断言偏移补偿时要用它。
+  @visibleForTesting
+  double get debugPageHeight => _curHeight;
 
   /// 测试用：按像素直接滚动，跳过手势与动画时序。
   @visibleForTesting
@@ -557,8 +658,7 @@ class ReaderScrollViewState extends State<ReaderScrollView>
   /// 菜单进度条：跳到本章第 [index] 页，页顶对齐。
   void jumpToPage(int index) {
     final controller = widget.controller;
-    // 临时章期间 controller 还停在旧章，跳页会落到旧章上；等正文到齐再说。
-    if (controller.pageCount == 0 || _tempChapter) return;
+    if (controller.pageCount == 0 || _placeholder) return;
     final target = index.clamp(0, controller.pageCount - 1);
     controller.jumpToPage(target);
     _pages = controller.pages;
@@ -566,111 +666,135 @@ class ReaderScrollViewState extends State<ReaderScrollView>
     _chapter = controller.chapterIndex;
     _title = controller.chapterTitle;
     _pageIndex = target.clamp(0, math.max(0, _pageCount - 1));
-    _tempChapter = false;
+    _placeholder = false;
+    _requestedChapter = null;
     _offset = 0;
     _pageCache.clear();
     setState(() {});
     _maybePrefetch();
   }
 
-  /// 键盘上下键 / 点击上下格：按像素平滑滚动。
+  /// 键盘上下键 / 点击上下格：按像素平滑滚动正文。
   ///
-  /// 小步滚动不跨章——否则按住方向键一路滚到章末会莫名其妙换章。
-  /// 只有「已经在章首/章末还继续同方向」才衔接邻章，和整屏翻页的手感一致。
-  Future<void> scrollByStep(double dy) async {
-    if (dy == 0 || _h <= 0) return;
-    if (_atBoundary(dy)) {
-      if (!await _crossBoundary(dy > 0 ? 1 : -1)) return;
-    }
-    await _animateScroll(dy, duration: const Duration(milliseconds: 160));
+  /// [forward] > 0 表示往下读。小步滚动**不预先跨章**：位移交给 [_scrollBy]
+  /// 同一套公式，滚过章末自然就衔接到下一章（按住方向键能一路读下去，和长拖一致）。
+  Future<void> scrollByStep(double forward) async {
+    if (forward == 0 || _h <= 0) return;
+    await _animateScroll(-forward, duration: const Duration(milliseconds: 160));
   }
 
   /// 键盘左右键 / 点击左右格：整屏滚动，到边界再衔接邻章。
+  ///
+  /// 对齐原版 `calcNextPageOffset` / `calcPrevPageOffset`：翻一屏但**保留一行**
+  /// （滚到屏幕上最后一行刚好变成新的第一行），而不是硬滚一页高。
   Future<void> scrollByPage(int dir) async {
-    if (dir == 0 || _h <= 0) return;
+    if (dir == 0 || _h <= 0 || _pages.isEmpty) return;
     if (_atBoundary(dir.toDouble())) {
       // 已经在边界（含「页底已对齐、屏幕上就是下一页」）：这一下就是换章，
       // 换完停在那一页，不能再多滚一屏。
       await _crossBoundary(dir);
       return;
     }
-    await _animateScroll(dir * _h);
+    await _animateScroll(dir > 0 ? -_pageStep() : _prevStep());
+  }
+
+  /// 「翻一屏但保留一行」的位移量（原版 `calcNextPageOffset`）。
+  ///
+  /// 原版取的是**屏幕上最后一条可见行**的行顶，把它滚到版心顶端，所以每次翻页都
+  /// 保留一行上下文、不会像「硬滚一页高」那样把行切在中间。行高均匀时等价于
+  /// 「屏幕底往上退一行」。
+  double _pageStep() {
+    final lineH = widget.style.fontSize * widget.style.lineHeight;
+    // 屏幕底在页内坐标里的位置，退一行就是最后一条完整可见行的行顶。
+    final bottom = _offset + _h;
+    final lastTop = ((bottom - lineH) / lineH).floorToDouble() * lineH;
+    return (lastTop - _offset).clamp(lineH, _h);
+  }
+
+  /// 「往回翻一屏但保留一行」的位移量（原版 `calcPrevPageOffset`）。
+  ///
+  /// 原版取屏幕上第一条可见行的**底线**，滚到版心底 —— 那一行仍然完整可见，
+  /// 它上面补满一屏更早的内容。页内行高均匀时退化成「一屏减一行」。
+  double _prevStep() {
+    final lineH = widget.style.fontSize * widget.style.lineHeight;
+    final scrolled = (-_offset / lineH).floorToDouble();
+    final firstBottom = (scrolled + 1) * lineH;
+    return (_h - (firstBottom + _offset)).clamp(lineH, _h);
   }
 
   /// 是否已经顶到章边界、继续同方向就该跨章。
   bool _atBoundary(double dir) {
-    if (_pages.isEmpty || _tempChapter) return true;
+    if (_pages.isEmpty) return true;
     if (dir > 0) {
-      return _pageIndex >= _pageCount - 1 && _offset <= -_h + 0.5;
+      return _pageIndex >= _pageCount - 1 && _offset <= -_curHeight + 0.5;
     }
     return _pageIndex <= 0 && _offset >= -0.5;
   }
 
-  /// 在边界上继续同方向：有边界页就跨过去（返回 true 让调用方继续滚），
-  /// 没有就现取一次，取不到给提示。
+  /// 在边界上继续同方向：有邻章就跨过去，没有就现取一次，取不到给提示。
+  ///
+  /// 这个入口只服务「整屏翻页」——拖动/惯性不经过它，由 [_scrollBy] 自然衔接。
   Future<bool> _crossBoundary(int dir) async {
-    if (_tempChapter || _pages.isEmpty) return false;
+    if (_placeholder || _pages.isEmpty) return false;
     final controller = widget.controller;
-    if (controller.chapterLoading) return false;
-    final hasChapter = dir > 0
-        ? controller.hasNextChapter
-        : controller.hasPrevChapter;
-    if (!hasChapter) {
-      _stopAtBoundary(dir);
+    final target = controller.neighborChapter(_chapter, dir);
+    if (target == null) {
+      _stopScroll(dir);
       return false;
     }
-    if ((dir > 0 ? _edgeNext : _edgePrev) == null) {
-      await _ensureEdge(dir);
-      if (!mounted) return false;
+    final from = _chapter;
+    if ((dir > 0 ? _nextPages : _prevPages) == null) {
+      await _ensureEdge(from, dir);
+      if (!mounted || _chapter != from) return false;
     }
     final crossed = dir > 0 ? _crossNext() : _crossPrev();
-    if (crossed) {
-      _animStopRequested = false;
-      setState(() {});
-    } else {
-      _stopAtBoundary(dir);
-    }
-    return crossed;
+    if (!crossed) return false;
+    _offset = 0;
+    setState(() {});
+    return true;
   }
 
   // ------------------------------------------------------------ 渲染
 
-  /// 单页内容的来源：章内页，或章外那一张边界页。
-  (PageSlice, int, String)? _pageEntry(int rel) {
-    if (_tempChapter) {
-      if (rel == 0 && _pages.isNotEmpty) {
-        return (_pages.first, _pageCount, _title);
-      }
-      if (rel < 0) {
-        final edge = _edgePrev;
-        if (edge != null) return (edge.page, edge.pageCount, edge.title);
-      }
-      return null;
-    }
-    final index = _pageIndex + rel;
+  /// 渲染用的页引用：章号要带上，页面 Widget 的缓存键才是稳定的 ——
+  /// 跨章那一帧「原来的下一页」变成「现在的当前页」，键不变就不用重建子树。
+  _PageRef? _entryAfter(int steps) {
+    if (_pages.isEmpty) return null;
+    final index = _pageIndex + steps;
     if (index >= 0 && index < _pages.length) {
-      return (_pages[index], _pageCount, _title);
+      return _PageRef(_chapter, _pages[index], _pageCount, _title);
     }
-    if (rel != 0) {
-      final edge = rel < 0 ? _edgePrev : _edgeNext;
-      if (edge != null) return (edge.page, edge.pageCount, edge.title);
+    if (steps > 0) {
+      final edge = _nextPages;
+      if (edge == null) return null;
+      final i = index - _pages.length;
+      if (i >= 0 && i < edge.pages.length) {
+        return _PageRef(
+          edge.chapterIndex,
+          edge.pages[i],
+          edge.pageCount,
+          edge.title,
+        );
+      }
     }
     return null;
   }
 
-  Widget _pageWidget(int rel, Size viewport) {
-    final entry = _pageEntry(rel);
-    if (entry == null) return const SizedBox.shrink();
-    final (page, count, title) = entry;
-    final key = '$_chapter:${page.index}:$count:${_h.toStringAsFixed(2)}';
+  Widget _pageWidget(_PageRef ref, Size viewport) {
+    final page = ref.page;
+    final key =
+        '${ref.chapterIndex}:${page.index}:${ref.pageCount}:'
+        '${page.height.toStringAsFixed(1)}:${_h.toStringAsFixed(2)}';
     final cached = _pageCache[key];
     if (cached != null) return cached;
     final box = context.findRenderObject() as RenderBox?;
     final content = ReaderPageContent(
       page: page,
       style: widget.style,
-      pageCount: count,
-      chapterTitle: title,
+      pageCount: ref.pageCount,
+      chapterTitle: ref.title,
+      // 页边距与页脚由本视图统一处理：页面按自然高度堆叠，页脚固定在版心下方。
+      chrome: false,
       // 插图单击：透传全局坐标，换算成阅读区局部坐标后复用同一套分区翻页。
       onImageTapUp: (global) {
         if (box == null || !box.hasSize) return;
@@ -679,9 +803,12 @@ class ReaderScrollViewState extends State<ReaderScrollView>
       onImageDoubleTap: widget.onImageDoubleTap,
       localImagePath: widget.localImagePath,
       imageTransform: widget.imageTransform,
+      imageSourceHeaders: widget.imageSourceHeaders,
     );
-    if (_pageCache.length > _pageCacheLimit) _pageCache.clear();
     _pageCache[key] = content;
+    if (_pageCache.length > _maxCachedPageWidgets) {
+      _pageCache.remove(_pageCache.keys.first);
+    }
     return content;
   }
 
@@ -717,12 +844,16 @@ class ReaderScrollViewState extends State<ReaderScrollView>
         if (_pages.isEmpty || size.height <= 0) {
           return const SizedBox.shrink();
         }
-        if (size.height != _h) {
+        final contentSize = widget.style.contentSize(size);
+        if (contentSize.height != _h) {
           // 视口变了：`ReaderPage` 同帧已调过 `ensureLayout` 重排分页（不广播），
           // 这里当帧把新分页采纳进来，否则下一帧还按旧页高定位。
-          _h = size.height;
+          _h = contentSize.height;
           _offset = 0;
           _pageCache.clear();
+          // 邻章分页是按旧版面算的，控制器那边的记忆也已清空，这里一并丢掉。
+          _prevPages = null;
+          _nextPages = null;
           final controller = widget.controller;
           if (!controller.chapterLoading &&
               controller.chapterIndex == _chapter &&
@@ -730,6 +861,7 @@ class ReaderScrollViewState extends State<ReaderScrollView>
             _pages = controller.pages;
             _pageCount = _pages.length;
             _title = controller.chapterTitle;
+            _placeholder = false;
             _pageIndex = controller.pageIndex.clamp(
               0,
               math.max(0, _pageCount - 1),
@@ -738,12 +870,31 @@ class ReaderScrollViewState extends State<ReaderScrollView>
           if (_pageIndex >= _pageCount) {
             _pageIndex = math.max(0, _pageCount - 1);
           }
+          unawaited(_prefetch());
         }
 
-        final current = _pageWidget(0, size);
-        // 只有向下读时才会同时看到两页：`offset` 为负，屏幕上方是当前页尾部、
-        // 下方是下一页头部（原版 `ContentTextView.drawPage` 画的就是这两页）。
-        final next = _offset < -0.5 ? _pageWidget(1, size) : null;
+        // 原版 drawPage：当前页、下一页、下下页按各自页高首尾相接画出来。
+        // 章末短页时屏幕上可能同时出现三页，缺了第三页会在页脚上方露出空白。
+        final layers = <Widget>[];
+        var top = _offset;
+        for (var rel = 0; rel <= 2; rel++) {
+          final ref = _entryAfter(rel);
+          if (ref == null) break;
+          // 只有往下读时才需要画后面的页：它们接在当前页底部。
+          if (rel > 0 && top >= _h - 0.5) break;
+          layers.add(
+            Positioned(
+              // 键按「哪一章第几页」而不是槽位 `rel`：跨章那一帧原来的「下一页」
+              // 变成「当前页」，键不变 ⇒ 只改位置、不重建文字子树，接缝处不闪。
+              key: ValueKey<String>('${ref.chapterIndex}:${ref.page.index}'),
+              top: top,
+              left: 0,
+              right: 0,
+              child: _pageWidget(ref, size),
+            ),
+          );
+          top += _heightOf(ref.page);
+        }
 
         return Listener(
           // Listener 不进手势竞技场，只旁观：正文插图自己的 detector 抢走
@@ -757,35 +908,40 @@ class ReaderScrollViewState extends State<ReaderScrollView>
           onPointerCancel: _tap.cancel,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            // 从按下点起算位移：默认的 `.start` 会丢掉识别 slop 那一段，
-            // 手指先滑十几像素内容却不动，手感比原版（8dp 就响应）发涩。
-            dragStartBehavior: DragStartBehavior.down,
+            // 原版 `ScrollPageDelegate.onScroll` 在超过 system slop 的那一次
+            // `setStartPoint(event.x, event.y)`，把起手那点抖动吃掉；对应 Flutter
+            // 的 `DragStartBehavior.start`（`.down` 会把 slop 一并计入位移，
+            // 手指一动内容就先跳十几像素）。
+            dragStartBehavior: DragStartBehavior.start,
             onTapUp: (details) => _maybeTap(details.localPosition, size),
             onVerticalDragStart: _onVerticalDragStart,
             onVerticalDragUpdate: _onVerticalDragUpdate,
             onVerticalDragEnd: _onVerticalDragEnd,
             onVerticalDragCancel: _abortScroll,
-            child: ClipRect(
-              child: Stack(
-                clipBehavior: Clip.hardEdge,
+            child: Padding(
+              padding: widget.style.pagePadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Positioned(
-                    key: const ValueKey<String>('current'),
-                    top: _offset,
-                    left: 0,
-                    right: 0,
-                    height: size.height,
-                    child: current,
-                  ),
-                  if (next != null)
-                    Positioned(
-                      key: const ValueKey<String>('next'),
-                      top: _offset + size.height,
-                      left: 0,
-                      right: 0,
-                      height: size.height,
-                      child: next,
+                  Expanded(
+                    child: ClipRect(
+                      child: Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: layers,
+                      ),
                     ),
+                  ),
+                  SizedBox(
+                    height: ReaderStyle.footerHeight,
+                    child: ReaderPageFooter(
+                      style: widget.style,
+                      background: widget.style.background,
+                      chapterTitle: _title,
+                      pageIndex: _pageIndex,
+                      pageCount: _pageCount,
+                      trailingInset: widget.footerTrailingInset,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -794,4 +950,14 @@ class ReaderScrollViewState extends State<ReaderScrollView>
       },
     );
   }
+}
+
+/// 渲染层用的页引用：页本身 + 它属于哪一章（决定页脚与缓存键）。
+class _PageRef {
+  const _PageRef(this.chapterIndex, this.page, this.pageCount, this.title);
+
+  final int chapterIndex;
+  final PageSlice page;
+  final int pageCount;
+  final String title;
 }

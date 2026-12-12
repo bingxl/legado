@@ -52,6 +52,31 @@ void main() {
     );
   });
 
+  test('封面 provider 跨帧相等 —— 同步绘制缓存才命中', () {
+    const url = 'https://cdn.example.com/a.jpg';
+    ImageProvider build(int cacheWidth) => ResizeImage.resizeIfNeeded(
+      cacheWidth,
+      null,
+      NetworkImage(url, headers: imageHeaders(url)),
+    );
+
+    // 每帧都会重建 provider：只有 == 与 hashCode 都一致，DecodedCoverCache
+    // 才拿得到上一次解码出来的那张图，首帧才能不闪兜底图。
+    expect(build(160), build(160));
+    expect(build(160).hashCode, build(160).hashCode);
+  });
+
+  test('解码缓存只认已登记过的 provider', () {
+    const url = 'https://cdn.example.com/a.jpg';
+    final provider = ResizeImage.resizeIfNeeded(
+      160,
+      null,
+      NetworkImage(url, headers: imageHeaders(url)),
+    );
+    expect(DecodedCoverCache.contains(provider), isFalse);
+    expect(DecodedCoverCache.get(provider), isNull);
+  });
+
   testWidgets('没有可用封面时用书名首字兜底', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -64,5 +89,88 @@ void main() {
     );
 
     expect(find.text('斗'), findsOneWidget);
+  });
+
+  group('解码尺寸对齐显示尺寸', () {
+    testWidgets('显式 width 时按 width × dpr 解码', (tester) async {
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: BookCover(
+                name: '测试',
+                url: 'https://cdn.example.com/a.jpg',
+                width: 80,
+                height: 110,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image;
+      expect(provider, isA<ResizeImage>(),
+          reason: '应包装成 ResizeImage 交给引擎降采样');
+      expect((provider as ResizeImage).width, 160);
+      expect(provider.height, isNull, reason: '只给宽度，高度按宽高比自动算');
+    });
+
+    testWidgets('尺寸由父约束决定时（书架 Grid）同样按约束宽度解码', (tester) async {
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 120,
+                height: 210,
+                // 书架 `_Cover` 传的就是 double.infinity：宽高都交给父级。
+                child: BookCover(
+                  name: '测试',
+                  url: 'https://cdn.example.com/a.jpg',
+                  width: double.infinity,
+                  height: double.infinity,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image;
+      expect(provider, isA<ResizeImage>(),
+          reason: '无显式尺寸时不得退化成按原图解码');
+      // 120dp × 3 = 360px
+      expect((provider as ResizeImage).width, 360);
+    });
+
+    testWidgets('父约束无界时退回原图解码（不再猜测）', (tester) async {
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: UnconstrainedBox(
+              child: BookCover(
+                name: '测试',
+                url: 'https://cdn.example.com/a.jpg',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final image = tester.widget<Image>(find.byType(Image));
+      expect(image.image, isA<NetworkImage>(),
+          reason: '约束无界时无法估算显示尺寸，交给引擎按原图处理');
+    });
   });
 }

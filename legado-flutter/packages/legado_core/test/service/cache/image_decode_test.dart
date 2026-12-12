@@ -13,8 +13,6 @@ import 'package:test/test.dart';
 /// - 空串 / null → 这张图不用处理；
 /// - 其它 → 解密失败（调用方保留原图并记日志）。
 void main() {
-  final src =
-      'https://v1.example.xyz/m/Kpwm_GkMSE/wm:0/sr:1/YS9iLzAwMDAzLndlYnA.webp';
   final original = Uint8List.fromList(<int>[0xff, 0xd8, 0xff, 0xe0]);
 
   group('ImageDecodeContracts.ruleOf', () {
@@ -80,7 +78,6 @@ void main() {
       final out = ImageDecodeContracts.outcomeOf(
         '{"op":"bandUnshuffle","bands":13}',
         original,
-        url: src,
       );
       expect(out, isNotNull);
       expect(out!.bytes, original);
@@ -88,20 +85,20 @@ void main() {
       expect(out.transform!.bands, 13);
     });
 
-    test('JSON 变换声明：缺省带数时按地址推算', () {
+    test('缺省带数保持 null —— 内核不按地址猜站点算法', () {
+      // 带数算法是站点私有知识（某图床是 md5(文件名) 末两位 %10+5），
+      // 内核一律不猜：书源没给就当宿主无法还原，App 按原图渲染。
       final out = ImageDecodeContracts.outcomeOf(
         '{"op":"bandUnshuffle"}',
         original,
-        url: src,
       );
-      expect(out!.transform!.bands, 10);
+      expect(out!.transform!.bands, isNull);
     });
 
     test('未知 op 照样透传，交给宿主决定', () {
       final out = ImageDecodeContracts.outcomeOf(
         '{"op":"futureAlgo"}',
         original,
-        url: src,
       );
       expect(out!.transform!.op, 'futureAlgo');
     });

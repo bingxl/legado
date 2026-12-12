@@ -13,6 +13,7 @@ import '../../kernel/errors.dart';
 import '../../net/net.dart';
 import '../reader/reader_service.dart';
 import '../../store/store.dart';
+import '../../util/image_url.dart';
 import 'epub_writer.dart';
 
 /// 对外暴露的格式能力。
@@ -155,10 +156,14 @@ class ExportService {
     }
 
     final coverUrl = book.displayCover.trim();
+    // 书源 header 只算一次：封面与全章插图共用同一份（含 `@js:` 求值结果）。
+    // 导出是另一个「下载图片的出口」，头必须与阅读器链路同源，否则会生成
+    // 「App 里能看、导出的书缺图」的文件。
+    final sourceHeaders = await _reader.sourceHeadersFor(book.origin);
     List<int>? coverBytes;
     var coverExtension = 'jpg';
     if (coverUrl.isNotEmpty) {
-      final image = await _fetchImage(coverUrl);
+      final image = await _fetchImage(coverUrl, sourceHeaders);
       if (image != null) {
         coverBytes = image.bytes;
         coverExtension = image.extension;
@@ -176,7 +181,7 @@ class ExportService {
         coverExtension: coverExtension,
         chapters: chapters,
       ),
-      imageFetcher: _fetchImage,
+      imageFetcher: (url) => _fetchImage(url, sourceHeaders),
     );
 
     final dir = Directory(
@@ -199,15 +204,29 @@ class ExportService {
     };
   }
 
-  Future<EpubImage?> _fetchImage(String url) async {
-    final uri = Uri.tryParse(url);
+  /// 下载一张图片（封面或正文插图）。
+  ///
+  /// 头一律走 [parseImageUrl] 的三层合并，与阅读器、缓存落盘完全同一套：
+  /// 1. 默认 UA + 图片自身 origin 的 Referer；
+  /// 2. [baseHeaders]（书源 `header` 字段，含 `@js:` 求值结果）；
+  /// 3. 图片 URL 尾部 `,{"headers":{...}}`（书源逐图声明）。
+  ///
+  /// 必须以**原始地址**调用：归一化会剥掉 `,{...}`，头就无从解析。以前这里
+  /// 自带一套「只给同源 Referer」的实现，结果书源声明的头全部失效 ——
+  /// 校验 Referer 为书站的图床导出的书里一张图都没有。
+  Future<EpubImage?> _fetchImage(
+    String url,
+    Map<String, String> baseHeaders,
+  ) async {
+    final parsed = parseImageUrl(url, baseHeaders: baseHeaders);
+    final src = parsed.url;
+    if (src == null) return null;
+    final uri = Uri.tryParse(src);
     if (uri == null || uri.host.isEmpty) return null;
     try {
-      // 防盗链图（超星等）要带同源 Referer，规则与 UI 的 imageHeaders 一致。
-      final origin = '${uri.scheme}://${uri.host}/';
       final response = await _net.get(
         uri,
-        headers: <String, String>{'Referer': origin},
+        headers: parsed.headers,
         timeout: const Duration(seconds: 15),
       );
       if (!response.isSuccess || response.bodyBytes.isEmpty) return null;

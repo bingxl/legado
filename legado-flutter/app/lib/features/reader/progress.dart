@@ -35,3 +35,15 @@ int indexForReadPercent(double percent, int count) {
   if (count == 1) return 0;
   return (percent.clamp(0.0, 1.0) * (count - 1)).round().clamp(0, count - 1);
 }
+
+/// 全书进度（0~1）→ 屏幕角标文本。
+///
+/// 两位小数没有意义（一本书 300 章时 0.1% 已不足一页），但个位数时
+/// 四舍五入成整数会把 0.4% 与 0% 抹平，所以 <10% 留一位小数。
+String formatReadPercent(double percent) {
+  final value = percent.clamp(0.0, 1.0) * 100;
+  if (value >= 99.95) return '100%';
+  return value >= 10
+      ? '${value.toStringAsFixed(0)}%'
+      : '${value.toStringAsFixed(1)}%';
+}

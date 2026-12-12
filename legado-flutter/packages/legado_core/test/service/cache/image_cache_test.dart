@@ -25,9 +25,15 @@ void main() {
       expect(h['Referer'], 'https://cdn.test/');
     });
 
-    test('漫蛙图床用来源站 Referer（自身 origin 会 403）', () {
-      final h = ImageCacheService.imageRequestHeaders('https://s1.gimg.top/abc');
-      expect(h['Referer'], 'https://manwame.com/');
+    test('书源在图片 URL 尾部声明的 headers 生效（原版语法）', () {
+      final h = ImageCacheService.imageRequestHeaders(
+          'https://t1.nhentai.net/galleries/1/thumb.webp,'
+          '{"headers":{"Referer":"https://nhentai.net/"}}');
+      expect(h['Referer'], 'https://nhentai.net/');
+      // 不声明时回退到自身 origin；代码里不再有按站点的覆盖表。
+      final bare =
+          ImageCacheService.imageRequestHeaders('https://s1.gimg.top/abc');
+      expect(bare['Referer'], 'https://s1.gimg.top/');
     });
 
     test('非法地址不伪造 Referer', () {
@@ -165,6 +171,8 @@ void main() {
           bookSourceUrl: base,
           bookSourceName: '漫画源',
           enabled: true,
+          // 书源 header 应随图片请求一起下发（三层头的「书源层」）。
+          header: '{"X-Source":"abc"}',
           ruleContent: jsonEncode({'content': '#content@html'}),
         ),
       );
@@ -247,6 +255,12 @@ void main() {
       final paths = (content['imagePaths'] as Map).cast<String, String>();
       expect(paths, hasLength(2));
       expect(paths.values.every((p) => File(p).existsSync()), isTrue);
+
+      // 书源 `header` 字段随 GetContent 下发，供 App 拼图片请求头
+      // （图片三层头的「书源层」）。
+      final imageHeaders =
+          (content['imageHeaders'] as Map).cast<String, String>();
+      expect(imageHeaders['X-Source'], 'abc');
 
       // 命中缓存后不再联网抓正文/图片。
       expect(hits['/c/1'], 1);

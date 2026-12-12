@@ -1,0 +1,319 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'package:legado_core/src/js/java_host.dart';
+import 'package:legado_core/src/js/values.dart';
+import 'package:legado_core/src/rules/analyze_rule.dart';
+import 'package:legado_core/src/rules/rule.dart';
+
+import 'helpers.dart';
+
+/// nhentai 书源为每张图片声明的 Referer 后缀（原版 `,{...}` 语法）。
+const String _nhHeaders =
+    ',{"headers":{"Referer":"https://nhentai.net/"}}';
+
+/// nhentai / 哔咔(pica) 两个图片书源的规则离线验证。
+/// 从仓库 sources/ 读取真实书源 JSON，用 mock javaHost 喂合成 API 响应，
+/// 验证「签名 → 请求 → 字段解析」整条链路，不依赖网络与账号。
+Map<String, dynamic> _source(String file) {
+  // 测试进程 cwd 不定，按脚本位置（.../legado_core/test/js/）回溯到仓库 sources/。
+  final base = Directory.current.path.replaceAll(r'\', '/');
+  String path;
+  if (base.endsWith('/sources')) {
+    path = '$base/$file';
+  } else {
+    // 从当前目录向上找含 sources/<file> 的祖先。
+    var dir = Directory.current;
+    var found = <String>[];
+    for (var i = 0; i < 6; i++) {
+      final candidate = '${dir.path.replaceAll(r'\', '/')}/sources/$file';
+      if (File(candidate).existsSync()) {
+        found = [candidate];
+        break;
+      }
+      final parent = dir.parent;
+      if (parent.path == dir.path) break;
+      dir = parent;
+    }
+    path = found.isNotEmpty ? found.first : 'sources/$file';
+  }
+  final list = jsonDecode(File(path).readAsStringSync()) as List;
+  return list.first as Map<String, dynamic>;
+}
+
+/// 规则层的 @js:/<js> 包裹由 AnalyzeRule 剥离；测试直接交给 JS 引擎时需手动去壳。
+String stripJs(String rule) {
+  var r = rule.trim();
+  if (r.toLowerCase().startsWith('@js:')) return r.substring(4).trim();
+  if (r.toLowerCase().startsWith('<js>')) {
+    final close = RegExp(r'</js>\s*$', caseSensitive: false).firstMatch(r);
+    return r.substring(4, close?.start ?? r.length).trim();
+  }
+  return r;
+}
+
+JsHostObject _resp(String body, {int status = 200}) => JsHostObject(
+      label: 'StrResponse',
+      methods: {
+        'body': (args) => body,
+        'statusCode': (args) => status,
+        'toString': (args) => body,
+      },
+    );
+
+void main() {
+  group('nhentai 书源规则', () {
+    final src = _source('nhentai_comic_source.json');
+    final searchRule = src['ruleSearch'] as Map<String, dynamic>;
+
+    test(r'搜索：bookList=$.result[*] 得到条目，字段规则逐项求值', () async {
+      final body = jsonEncode({
+        'result': [
+          {
+            'id': 177013,
+            'english_title': 'Metamorphosis',
+            'japanese_title': '変態',
+            'tag_ids': [29963, 12227],
+            // v2 搜索接口的 thumbnail 是字符串路径（另有平铺的 thumbnail_width/height），
+            // 不是 {path} 对象——之前用对象 mock 掩盖了「读 .path 得到空封面」的 bug。
+            'thumbnail': '1/23/4567.webp',
+            'thumbnail_width': 250,
+            'thumbnail_height': 350,
+            'num_pages': 120,
+            'num_favorites': 9999,
+          }
+        ],
+        'num_pages': 25,
+        'total': 1,
+      });
+      final java = createJavaObject();
+      final ctx = SimpleRuleContext(
+        js: newEngine(),
+        baseUrl: 'https://nhentai.net/api/v2/search?query=*&page=1',
+        javaHost: java,
+      );
+      final analyze = AnalyzeRule(ctx);
+      final items = await analyze.getElements(searchRule['bookList'], body);
+      expect(items.length, 1);
+      final item = items.first;
+      expect(await analyze.getString(searchRule['name'], item), 'Metamorphosis');
+      expect(await analyze.getString(searchRule['kind'], item), '中文');
+      expect(await analyze.getString(searchRule['coverUrl'], item),
+          'https://t1.nhentai.net/1/23/4567.webp$_nhHeaders');
+      expect(await analyze.getString(searchRule['bookUrl'], item),
+          'https://nhentai.net/api/v2/galleries/177013');
+    });
+
+    test(r'封面：v2 搜索 thumbnail 是字符串，拼成 t1 缩略图域名', () async {
+      // 回归用例：封面不显示的根因就是规则误读 result.thumbnail.path（对象字段），
+      // 而 v2 实际返回字符串。这里钉死字符串形态必须解析出可用封面。
+      final java = createJavaObject();
+      final ctx = SimpleRuleContext(
+        js: newEngine(),
+        baseUrl: 'https://nhentai.net/api/v2/search?query=*&page=1',
+        javaHost: java,
+      );
+      final analyze = AnalyzeRule(ctx);
+      final coverRule = searchRule['coverUrl'] as String;
+      expect(
+        await analyze.getString(coverRule, {'thumbnail': '1/23/4567.webp'}),
+        'https://t1.nhentai.net/1/23/4567.webp$_nhHeaders',
+      );
+      // 双扩展名与已绝对地址都要正确处理。
+      expect(
+        await analyze.getString(coverRule, {'thumbnail': '1/23/cover.webp.webp'}),
+        'https://t1.nhentai.net/1/23/cover.webp$_nhHeaders',
+      );
+      expect(
+        await analyze.getString(coverRule, {
+          'thumbnail': 'https://t3.nhentai.net/abs/x.jpg'
+        }),
+        'https://t3.nhentai.net/abs/x.jpg$_nhHeaders',
+      );
+    });
+
+    test('详情封面：cover 对象/字符串都解析成 t1 域名（不用 i* 图域）', () async {
+      final infoRule = src['ruleBookInfo'] as Map<String, dynamic>;
+      final coverRule = infoRule['coverUrl'] as String;
+      final java = createJavaObject();
+      final ctx = SimpleRuleContext(
+        js: newEngine(),
+        baseUrl: 'https://nhentai.net/api/v2/galleries/177013',
+        javaHost: java,
+      );
+      final analyze = AnalyzeRule(ctx);
+      expect(
+        await analyze.getString(coverRule, {'cover': {'path': '1/23/cover.jpg'}}),
+        'https://t1.nhentai.net/1/23/cover.jpg$_nhHeaders',
+      );
+      expect(
+        await analyze.getString(coverRule, {'cover': '1/23/cover.png'}),
+        'https://t1.nhentai.net/1/23/cover.png$_nhHeaders',
+      );
+      // 关键回归：即便正文缓存把 nh_img 设成 i* 图域，详情封面也不能跟着变成 i*。
+      final javaWithImgs = createJavaObject(
+        variables: {'nh_img': jsonEncode(['https://i1.nhentai.net'])},
+      );
+      final ctx2 = SimpleRuleContext(
+        js: newEngine(),
+        baseUrl: 'https://nhentai.net/api/v2/galleries/177013',
+        javaHost: javaWithImgs,
+      );
+      expect(
+        await AnalyzeRule(ctx2)
+            .getString(coverRule, {'cover': {'path': '1/23/cover.jpg'}}),
+        'https://t1.nhentai.net/1/23/cover.jpg$_nhHeaders',
+      );
+    });
+
+    test('正文：pages 拼成 img，双扩展名修正', () async {
+      final src = _source('nhentai_comic_source.json');
+      final content = (src['ruleContent'] as Map<String, dynamic>)['content'] as String;
+      final detail = jsonEncode({
+        'id': 177013,
+        'pages': [
+          {'path': '1/23/a.webp.webp'},
+          {'path': '1/23/b.jpg'},
+        ],
+      });
+      final vars = <String, String>{'nh_img': jsonEncode(['https://i9.nhentai.net'])};
+      final java = createJavaObject(
+        variables: vars,
+        ajax: (url) => '{}',
+      );
+      final v = await run(stripJs(content), bindings: {'result': detail, 'java': java});
+      final out = v as String;
+      expect(out, contains('<img src="https://i9.nhentai.net/1/23/a.webp$_nhHeaders">'));
+      expect(out, contains('<img src="https://i9.nhentai.net/1/23/b.jpg$_nhHeaders">'));
+    });
+  });
+
+  group('哔咔 pica 书源规则', () {
+    final src = _source('pica_comic_source.json');
+    final lib = src['jsLib'] as String;
+    final searchRule = src['ruleSearch'] as Map<String, dynamic>;
+
+    test('签名：hmacSha256Hex 产出 64 位十六进制', () async {
+      final java = createJavaObject();
+      final r = await run(
+        '$lib\n; pHead("GET", "comics?page=1")["signature"]',
+        bindings: {'java': java},
+      );
+      expect(r is String, isTrue);
+      expect((r as String).length, 64);
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(r), isTrue);
+    });
+
+    test('搜索：picaReq 签名请求后被规则解析为条目', () async {
+      final listing = jsonEncode({
+        'code': 200,
+        'data': {
+          'comics': {
+            'docs': [
+              {
+                '_id': '5821859b5f6b9a4f93dbf6e9',
+                'title': '测试漫画',
+                'author': '作者甲',
+                'categories': ['全彩'],
+                'pagesCount': 30,
+                'thumb': {
+                  'path': 'abc.jpg',
+                  'fileServer': 'https://storage1.picacomic.com'
+                },
+              }
+            ],
+            'page': 1,
+            'pages': 1,
+          }
+        }
+      });
+      String? seenPath;
+      final java = createJavaObject(
+        variables: {
+          'pica_token': 'test-token-1234567890',
+        },
+        post: (url, body, headers) {
+          seenPath = url;
+          return _resp(listing);
+        },
+      );
+      final rule = stripJs(searchRule['bookList'] as String);
+      final v = await run('$lib\n;$rule', bindings: {
+        'java': java,
+        'baseUrl':
+            'https://picaapi.picacomic.com/comics/advanced-search?page=1&kw=%E6%B5%8B%E8%AF%95',
+      });
+      expect(seenPath, contains('comics/advanced-search?page=1'));
+      final items = v as List;
+      expect(items.length, 1);
+      final item = items.first as Map;
+      expect(item['title'], '测试漫画');
+      final nameRule = stripJs(searchRule['name'] as String);
+      expect(await run('$lib\n;$nameRule', bindings: {'java': java, 'result': item}),
+          '测试漫画');
+      final coverRule = stripJs(searchRule['coverUrl'] as String);
+      expect(
+        await run('$lib\n;$coverRule', bindings: {'java': java, 'result': item}),
+        'https://storage1.picacomic.com/static/abc.jpg',
+      );
+    });
+
+    test('登录脚本：读表单变量、存 token', () async {
+      final signInBody = jsonEncode({'code': 200, 'data': {'token': 'my-token-abc'}});
+      final stored = <String, String>{};
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) => _resp(signInBody),
+        onPutVariable: (k, v) => stored[k] = '$v',
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final v = await run('$lib\n;$loginScript', bindings: {
+        'java': java,
+        'email': 'user@example.com',
+        'password': 'secret',
+      });
+      expect(v, 'true');
+      expect(stored['pica_token'], 'my-token-abc');
+      expect(stored['pica_email'], 'user@example.com');
+      expect(stored['pica_pw'], 'secret');
+    });
+
+    test('登录脚本：表单变量缺失时返回 false，不抛 ReferenceError', () async {
+      // 内核现已把 loginUi（顶层数组）字段注入脚本；即便字段名变动导致未注入，
+      // 脚本也应优雅失败，不能在 `email || ''` 处直接 ReferenceError。
+      final stored = <String, String>{};
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) => _resp('{}'),
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final v = await run('$lib\n;$loginScript', bindings: {'java': java});
+      expect(v, 'false');
+    });
+
+    test('401 时 picaReq 自动重新登录并重试', () async {
+      final okBody = jsonEncode({'code': 200, 'data': {'comics': {'docs': [], 'pages': 1}}});
+      final signInBody = jsonEncode({'code': 200, 'data': {'token': 'fresh-token-123'}});
+      var call = 0;
+      final java = createJavaObject(
+        variables: {'pica_token': 'expired', 'pica_email': 'a@b.c', 'pica_pw': 'pw'},
+        connect: (url, headers, _) {
+          call++;
+          return call == 1 ? _resp('{"code":401}', status: 401) : _resp(okBody);
+        },
+        post: (url, body, headers) {
+          if (url.contains('sign-in')) return _resp(signInBody);
+          return _resp(okBody);
+        },
+      );
+      final r = await run(
+        '$lib\n; var r=picaReq("GET","comics?page=1"); r.status',
+        bindings: {'java': java},
+      );
+      expect(r, 200);
+      expect(call, 2); // 首次 401，重登后再取成功
+    });
+  });
+}

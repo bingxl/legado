@@ -5,8 +5,9 @@ name: Flutter Release
 #
 # 几个不能省的配置：
 # - Windows 桌面应用无法在 Linux 上交叉编译，必须单独跑 windows-latest。
-# - app/android/gradle.properties 里有指向开发者本机的 org.gradle.java.home，
-#   CI 上必须删掉，否则 Gradle 直接找不到 JDK。
+# - Gradle daemon 的 JDK 由 app/android/gradle/gradle-daemon-jvm.properties 的
+#   toolchainVersion=25 决定；gradle.properties 里不再写 org.gradle.java.home。
+#   CI 仍保留一行 sed 兜底：若本地误加回该键（值是不可移植的 Windows 路径），会被删掉。
 # - build.gradle.kts 钉了 NDK 29.0.14206865，Flutter 3.38 的 Gradle 插件还会
 #   强制要求 CMake 3.22.1，两者都要显式安装。
 on:
@@ -163,7 +164,8 @@ jobs:
           STORE_PASSWORD: ${{ secrets.FLUTTER_RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.FLUTTER_RELEASE_KEY_PASSWORD }}
         run: |
-          # 仓库里的 org.gradle.java.home 指向开发者本机 JDK，CI 上必须移除。
+          # 兜底：org.gradle.java.home 若被写回（值指向开发者本机 Windows 路径，CI 上不存在），
+          # 会让 Gradle 找不到 JDK 直接失败。仓库默认不写该键，此处删除是幂等的空操作。
           sed -i '/^org\.gradle\.java\.home=/d' legado-flutter/app/android/gradle.properties
           if [ -n "$KEY_STORE_B64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEY_STORE_B64" | base64 --decode > legado-flutter/app/android/app/release.jks

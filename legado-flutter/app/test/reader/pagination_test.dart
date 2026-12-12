@@ -131,6 +131,26 @@ void main() {
       );
       expect(pages.single.blocks.single.text, '>>缩进测试');
     });
+
+    test('页高是内容实际高度：满页不超过版心，末页明显更矮', () {
+      // 滚动模式按页高首尾相接堆叠页面（原版 `textPage.height`），
+      // 页高必须来自排版结果，而不是一律等于版心高。
+      final paragraphs = List<String>.generate(12, (i) => '第$i段：${'字' * 30}');
+      final pages = paginate(
+        paragraphs: paragraphs,
+        pageSize: const Size(320, 200),
+        typography: typography,
+      );
+      expect(pages.length, greaterThan(1));
+      for (final page in pages) {
+        expect(page.height, greaterThan(0), reason: '每页都要有可用的页高');
+        expect(page.height, lessThanOrEqualTo(200 + 0.01), reason: '不得超出版心');
+      }
+      // 章节最后一页通常装不满：这正是跨章时「下一页紧贴上一页底部」的前提。
+      expect(pages.last.height, lessThan(200));
+      // 满页的高度也要贴合版心（四舍五入到半行内），否则换页会多露/少露一行。
+      expect(pages.first.height, greaterThan(200 - typography.blankLineHeight));
+    });
   });
 
   group('页码换算', () {

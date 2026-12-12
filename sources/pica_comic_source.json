@@ -1,0 +1,65 @@
+[
+  {
+    "bookSourceType": 2,
+    "bookSourceUrl": "https://picaapi.picacomic.com",
+    "bookSourceName": "哔咔漫画",
+    "bookSourceGroup": "漫画,同人",
+    "bookSourceComment": "哔咔漫画 PicACG 图片源（bookSourceType=2）。全部内容需登录：在书源登录界面填账号密码，脚本调 auth/sign-in 拿 token 并用 java.put('pica_token') 持久化（约 7 天），401 时 picaReq 自动重新登录一次。\n每个请求都要签名：HMAC-SHA256(secret, lower(path+time+nonce+METHOD+apiKey))，nonce=32 位十六进制，time=秒级时间戳，path 是不带前导斜杠的精确路径+查询串。签名头构造与请求封装统一放在 jsLib 的 picaReq()，各规则直接调用。\n搜索 POST comics/advanced-search?page=N（body: keyword/sort/categories）；排行 GET comics/leaderboard?tt=H24&ct=VC；分区 GET comics?page=N&c=分类&s=排序；详情 GET comics/{id}；章节 GET comics/{id}/eps?page=N（order 是取图页码参数）；图片 GET comics/{id}/order/{order}/pages?page=N，URL = fileServer/static/path。\nFIXME 注意：原站 API key/secret/image-quality/app-version 等常量写在 jsLib 里（站点专属知识，符合「特性写书源」铁律）。站点改签名算法或封 IP 时需更新本源；部分网络环境需代理。内核已补 java.hmacSha256Hex 通用原语支撑本源。",
+    "enabled": true,
+    "enabledExplore": true,
+    "header": "{\"User-Agent\": \"okhttp/3.8.1\", \"Accept\": \"application/vnd.picacomic.com.v1+json\"}",
+    "concurrentRate": "1/800",
+    "jsLib": "var PK='https://picaapi.picacomic.com/';var KEY='C69BAF41DA5ABD1FFEDC6D2FEA56B';var SEC='~d}$Q7$eIni=V)9\\RK/P.RM4;9[7|@/CA}b~OW!3?EV`:<>M7pddUBL5n|0/*Cn';function pNonce(){var s='';for(var i=0;i<32;i++)s+='0123456789abcdef'.charAt(Math.floor(Math.random()*16));return s;}function pHead(method,path,body){var t=''+Math.floor(Date.now()/1000);var n=pNonce();var raw=(path+t+n+method+KEY).toLowerCase();var h={'api-key':KEY,'accept':'application/vnd.picacomic.com.v1+json','app-channel':'1','time':t,'nonce':n,'signature':java.hmacSha256Hex(SEC,raw),'app-version':'2.2.1.3.3.4','app-uuid':'defaultUuid','image-quality':'original','app-platform':'android','app-build-version':'45','User-Agent':'okhttp/3.8.1','Content-Type':'application/json; charset=UTF-8'};var tk=java.get('pica_token');if(tk)h.authorization=tk;return h;}function pLoginSilent(){var email=java.get('pica_email'),pw=java.get('pica_pw');if(!email||!pw)return false;var path='auth/sign-in';var h=pHead('POST',path);h['app-channel']='1';var r=java.post(PK+path,JSON.stringify({email:email,password:pw}),h);var txt=''+(r&&r.body?r.body():r||'');try{var j=JSON.parse(txt);var tk=j&&j.data&&j.data.token;if(tk){java.put('pica_token',tk);return true;}}catch(e){}return false;}function picaReq(method,path,body){var url=PK+path;var doReq=function(){var h=pHead(method,path);if(method==='POST')return java.post(url,body===undefined?undefined:JSON.stringify(body),h);return java.connect(url,h);};var r=doReq();var txt=''+(r&&r.body?r.body():r||'');var j={};try{j=JSON.parse(txt);}catch(e){}if(r&&r.statusCode&&r.statusCode()===401){if(pLoginSilent()){r=doReq();txt=''+(r&&r.body?r.body():r||'');try{j=JSON.parse(txt);}catch(e){}}}return {status:r&&r.statusCode?r.statusCode():0,j:j,text:txt};}function pImg(m){if(!m||!m.path)return '';var u=m.path;if(u.indexOf('http')===0)return u;var s=m.fileServer||'https://storage1.picacomic.com';return s.replace(/\\/+$/,'')+'/static/'+u.replace(/^\\/+/,'');}",
+    "loginUrl": "<js>\n(function () {\n  var mail = (typeof email !== 'undefined' && email != null) ? String(email) : '';\n  var pw = (typeof password !== 'undefined' && password != null) ? String(password) : '';\n  if (!mail || !pw) { java.log('请输入账号和密码'); return 'false'; }\n  var path = 'auth/sign-in';\n  var h = pHead('POST', path);\n  h['app-channel'] = '1';\n  var r = java.post(PK + path, JSON.stringify({email: mail, password: pw}), h);\n  var txt = '' + (r && r.body ? r.body() : r || '');\n  var j = {}; try { j = JSON.parse(txt); } catch (e) {}\n  var tk = j && j.data && j.data.token;\n  if (!tk) { java.log('哔咔登录失败：' + (j && (j.message || j.error) || 'HTTP ' + (r && r.statusCode ? r.statusCode() : ''))); return 'false'; }\n  java.put('pica_token', tk);\n  java.put('pica_email', mail);\n  java.put('pica_pw', pw);\n  return 'true';\n})()\n</js>",
+    "loginUi": "[{\"name\":\"email\",\"type\":\"text\",\"label\":\"用户名/邮箱\"},{\"name\":\"password\",\"type\":\"password\",\"label\":\"密码\"}]",
+    "loginCheckJs": "@js:(function(){var t=java.get('pica_token');return !t || String(t).length<10;})()",
+    "searchUrl": "https://picaapi.picacomic.com/comics/advanced-search?page={{page}}&kw={{java.encodeURI(key)}}",
+    "exploreUrl": "排行榜（24小时）::https://picaapi.picacomic.com/comics/leaderboard?tt=H24&ct=VC&&排行榜（7天）::https://picaapi.picacomic.com/comics/leaderboard?tt=D7&ct=VC&&排行榜（30天）::https://picaapi.picacomic.com/comics/leaderboard?tt=D30&ct=VC&&全彩::https://picaapi.picacomic.com/comics?page={{page}}&c=%E5%85%A8%E5%BD%A9&s=dd&&同人::https://picaapi.picacomic.com/comics?page={{page}}&c=%E5%90%8C%E4%BA%BA&s=dd&&长篇::https://picaapi.picacomic.com/comics?page={{page}}&c=%E9%95%B7%E7%AF%87&s=dd&&嗶咔漢化::https://picaapi.picacomic.com/comics?page={{page}}&c=%E5%97%B6%E5%92%96%E6%BC%A2%E5%8C%96&s=dd&&百合花園::https://picaapi.picacomic.com/comics?page={{page}}&c=%E7%99%BE%E5%90%88%E8%8A%B1%E5%9C%92&s=dd&&CG雜圖::https://picaapi.picacomic.com/comics?page={{page}}&c=CG%E9%9B%9C%E5%9C%96&s=dd",
+    "ruleSearch": {
+      "bookList": "@js:\n(function () {\n  var u = String(baseUrl || '');\n  var m = u.match(/[?&]page=(\\d+)/);\n  var page = m ? m[1] : '1';\n  var path = 'comics/advanced-search?page=' + page;\n  var km = u.match(/[?&]kw=([^&]*)/);\n  var kw = '';\n  if (km) { try { kw = decodeURIComponent(km[1]); } catch (e) { kw = km[1]; } }\n  var r = picaReq('POST', path, {keyword: kw, sort: 'dd'});\n  var docs = (r.j && r.j.data && r.j.data.comics && r.j.data.comics.docs) || [];\n  return docs;\n})()",
+      "name": "@js:(function(){return String(result&&result.title||'').trim();})()",
+      "author": "@js:(function(){return String(result&&result.author||'').trim();})()",
+      "kind": "@js:(function(){var c=result&&result.categories;return (c&&c[0])||'';})()",
+      "coverUrl": "@js:(function(){return pImg(result&&result.thumb);})()",
+      "bookUrl": "@js:(function(){return PK+'comics/'+(result&&result._id||'');})()",
+      "wordCount": "@js:(function(){return String((result&&result.pagesCount)||0);})()"
+    },
+    "ruleExplore": {
+      "bookList": "@js:\n(function () {\n  var u = String(baseUrl || '');\n  var r;\n  if (u.indexOf('leaderboard') >= 0) {\n    var tt = (u.match(/[?&]tt=([^&]+)/) || [])[1] || 'H24';\n    r = picaReq('GET', 'comics/leaderboard?tt=' + tt + '&ct=VC');\n    return (r.j && r.j.data && r.j.data.comics) || [];\n  }\n  var pg = (u.match(/[?&]page=(\\d+)/) || [])[1] || '1';\n  var c = (u.match(/[?&]c=([^&]+)/) || [])[1] || '';\n  var s = (u.match(/[?&]s=([^&]+)/) || [])[1] || 'dd';\n  r = picaReq('GET', 'comics?page=' + pg + '&c=' + c + '&s=' + s);\n  return (r.j && r.j.data && r.j.data.comics && r.j.data.comics.docs) || [];\n})()",
+      "name": "@js:(function(){return String(result&&result.title||'').trim();})()",
+      "author": "@js:(function(){return String(result&&result.author||'').trim();})()",
+      "kind": "@js:(function(){var c=result&&result.categories;return (c&&c[0])||'';})()",
+      "coverUrl": "@js:(function(){return pImg(result&&result.thumb);})()",
+      "bookUrl": "@js:(function(){return PK+'comics/'+(result&&result._id||'');})()",
+      "wordCount": "@js:(function(){return String((result&&result.pagesCount)||0);})()"
+    },
+    "ruleBookInfo": {
+      "init": "",
+      "name": "@js:(function(){var c=(result&&result.data&&result.data.comic)||{};return String(c.title||'').trim();})()",
+      "author": "@js:(function(){var c=(result&&result.data&&result.data.comic)||{};return [c.author,c.chineseTeam].filter(Boolean).join(', ');})()",
+      "intro": "@js:(function(){var c=(result&&result.data&&result.data.comic)||{};return String(c.description||'').trim();})()",
+      "kind": "@js:(function(){var c=(result&&result.data&&result.data.comic)||{};return (c.categories||[]).join(', ');})()",
+      "coverUrl": "@js:(function(){var c=(result&&result.data&&result.data.comic)||{};return pImg(c.thumb);})()",
+      "tocUrl": "@js:(function(){return PK+'comics/'+(baseUrl.split('/comics/')[1]||'');})()",
+      "lastChapter": "正文",
+      "canReName": "true"
+    },
+    "ruleToc": {
+      "chapterList": "@js:\n(function () {\n  var id = String(baseUrl || '').split('/comics/')[1] || '';\n  var all = [], seen = {}, page = 1;\n  for (var k = 0; k < 40; k++) {\n    var r = picaReq('GET', 'comics/' + id + '/eps?page=' + page);\n    var eps = r.j && r.j.data && r.j.data.eps;\n    if (!eps || !eps.docs || !eps.docs.length) break;\n    var pages = Number(eps.pages) || 1;\n    for (var i = 0; i < eps.docs.length; i++) {\n      var e = eps.docs[i];\n      var order = Number(e && e.order);\n      if (!order || seen[order]) continue;\n      seen[order] = 1;\n      all.push({name: e.title || ('第 ' + order + ' 话'), url: PK + 'comics/' + id + '/order/' + order + '/pages', order: order});\n    }\n    if (page >= pages) break;\n    page++;\n  }\n  all.sort(function (a, b) { return a.order - b.order; });\n  if (!all.length) all.push({name: '正文', url: PK + 'comics/' + id + '/order/1/pages', order: 1});\n  return all;\n})()",
+      "chapterName": "@js:(function(){return String(result&&result.name||'');})()",
+      "chapterUrl": "@js:(function(){return String(result&&result.url||'');})()"
+    },
+    "ruleContent": {
+      "content": "@js:\n(function () {\n  var u = String(baseUrl || '');\n  var m = u.match(/\\/comics\\/([0-9a-f]+)\\/order\\/(\\d+)\\/pages/);\n  if (!m) return '章节地址无效';\n  var id = m[1], order = m[2];\n  var first = picaReq('GET', 'comics/' + id + '/order/' + order + '/pages?page=1');\n  var p1 = first.j && first.j.data && first.j.data.pages;\n  var total = Number(p1 && p1.pages) || 0;\n  if (total < 1) return '图片清单为空（请确认已登录）';\n  var docs = (p1 && p1.docs) || [];\n  var page = 2;\n  while (page <= total && page <= 10000) {\n    var r = picaReq('GET', 'comics/' + id + '/order/' + order + '/pages?page=' + page);\n    var ps = r.j && r.j.data && r.j.data.pages;\n    if (!ps || !ps.docs || !ps.docs.length) break;\n    docs = docs.concat(ps.docs);\n    page++;\n  }\n  var out = '';\n  for (var i = 0; i < docs.length; i++) {\n    var img = pImg(docs[i] && docs[i].media);\n    if (img) out += '<img src=\"' + img + '\">';\n  }\n  return out;\n})()",
+      "title": "",
+      "nextContentUrl": "",
+      "imageStyle": "FULL",
+      "sourceRegex": "",
+      "replaceRegex": "",
+      "webJs": ""
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000
+  }
+]

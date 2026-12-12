@@ -81,5 +81,25 @@ void main() {
       expect(content.hasText, isFalse);
       expect(content.imageUrls.length, 1);
     });
+
+    test('图片地址尾部 `,{"headers":…}` 原样保留（给图片请求用）', () {
+      // 书源写 `<img src="URL,{"headers":{…}}">`（原版 imgPattern 语义）。
+      // 属性正则会截成 `…,{`，这里锁住内核宽松扫描器的行为。
+      const src = 'https://img.test/a.jpg,{"headers":{"Referer":"https://img.test/"}}';
+      final content = HtmlText.toContent(
+        '<p>前文</p><img src="$src"><p>后文</p>',
+      );
+      expect(content.imageUrls.values.single, src);
+      expect(content.paragraphs, ['前文', '', '后文']);
+    });
+
+    test('尾部选项写成 HTML 实体时还原成裸引号', () {
+      const html = '<img src="https://img.test/a.jpg,'
+          '{&quot;headers&quot;:{&quot;X-T&quot;:&quot;1&quot;}}">';
+      expect(
+        HtmlText.toContent(html).imageUrls.values.single,
+        'https://img.test/a.jpg,{"headers":{"X-T":"1"}}',
+      );
+    });
   });
 }

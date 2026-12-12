@@ -20,9 +20,11 @@ class ReaderPager extends StatefulWidget {
     required this.menuVisible,
     required this.onTapCenter,
     this.onBoundary,
+    this.footerTrailingInset = 0,
     this.onImageDoubleTap,
     this.localImagePath,
     this.imageTransform,
+    this.imageSourceHeaders,
   });
 
   final ReaderController controller;
@@ -36,6 +38,9 @@ class ReaderPager extends StatefulWidget {
   /// 父级用来提示「已经是最后一章」，不然用户只看到点击没反应。
   final ValueChanged<int>? onBoundary;
 
+  /// 页脚右端预留宽度：右下角进度角标取代了页脚页码（见 [ReaderPageContent.footerTrailingInset]）。
+  final double footerTrailingInset;
+
   /// 双击正文插图：打开全屏看图（由 ReaderPage 传入，带本章全部图片）。
   final ValueChanged<String>? onImageDoubleTap;
 
@@ -44,6 +49,9 @@ class ReaderPager extends StatefulWidget {
 
   /// 插图的像素变换查询（ReaderController.planOf）。
   final ImageTransformResolver? imageTransform;
+
+  /// 插图的书源层请求头（ReaderController.imageHeadersOf）。
+  final Map<String, String> Function(String url)? imageSourceHeaders;
 
   @override
   State<ReaderPager> createState() => ReaderPagerState();
@@ -284,6 +292,7 @@ class ReaderPagerState extends State<ReaderPager>
         style: widget.style,
         pageCount: widget.controller.pageCount,
         chapterTitle: widget.controller.chapterTitle,
+        footerTrailingInset: widget.footerTrailingInset,
         // 插图单击：把触点从全局坐标换算到翻页器坐标，复用同一套分区逻辑。
         // 触点来自插图内部的 detector（它认领了 tap），外层 detector 收不到。
         onImageTapUp: (global) {
@@ -294,6 +303,7 @@ class ReaderPagerState extends State<ReaderPager>
         onImageDoubleTap: widget.onImageDoubleTap,
         localImagePath: widget.localImagePath,
         imageTransform: widget.imageTransform,
+        imageSourceHeaders: widget.imageSourceHeaders,
       ),
     );
     if (shadow) {

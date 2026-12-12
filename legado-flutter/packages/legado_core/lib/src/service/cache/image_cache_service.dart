@@ -6,6 +6,8 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
 import '../../net/net.dart';
+import '../../util/image_url.dart' as image_url;
+import '../../util/image_url.dart' show parseImageUrl;
 import 'image_decode.dart';
 
 final Logger _log = Logger('legado.image');
@@ -62,8 +64,12 @@ class ImageCacheService {
   final Map<String, ImageTransform> _plans = <String, ImageTransform>{};
 
   /// 读取下载阶段记下的变换（UI 渲染前的兜底来源）。
+  ///
+  /// 键按**归一化地址**存/取：下载时 `DownloadTask.uri` 已是剥掉 `,{…}` 的纯
+  /// 地址，而调用方拿到的 `images` 是原始串（书源可能带图片请求头选项），
+  /// 不归一化就永远命中不了，表现为「书源声明了分带还原却按原图渲染」。
   ImageTransform? planOf(int bookId, int index, String url) =>
-      _plans['$bookId/$index/$url'];
+      _plans['$bookId/$index/${normalizeImageUrl(url) ?? url}'];
 
   Downloader get downloader => _downloader ??= Downloader(client: _net);
 
@@ -147,6 +153,7 @@ class ImageCacheService {
     Iterable<String> urls, {
     CancelToken? cancel,
     String? origin,
+    Map<String, String> sourceHeaders = const <String, String>{},
   }) async {
     if (_homeDir.isEmpty) return 0;
     final tasks = <DownloadTask>[];
@@ -168,7 +175,10 @@ class ImageCacheService {
         DownloadTask(
           uri: uri,
           savePath: file.path,
-          headers: imageRequestHeaders(normalized),
+          // 传原始 url：normalizeImageUrl 已剥掉 `,{...}`，书源声明的
+          // headers 只能从原串解析。[sourceHeaders] 是书源 `header` 字段，
+          // 优先级低于 URL 处声明的头（与原版 AnalyzeUrl.headerMap 一致）。
+          headers: imageRequestHeaders(url, sourceHeaders: sourceHeaders),
         ),
       );
     }
@@ -280,58 +290,21 @@ class ImageCacheService {
     'heic',
   };
 
-  /// 与 app 层 `imageHeaders` 同口径：UA + 图片自身 origin 作 Referer。
+  /// 图片请求头，与 app 层 `imageHeaders` 共用内核的 `parseImageUrl`。
   ///
-  /// 内核不能依赖 Flutter 应用包，这里复制一份纯 Dart 实现。改规则时两边
-  /// 要一起改，否则「在线能看、缓存下来 403」会非常难排查。
+  /// 三层优先级（低 → 高）：软件默认（默认 UA + 图片自身 origin 的 Referer）
+  /// → [sourceHeaders]（书源 `header` 字段） → URL 尾部 `,{"headers":{...}}`。
+  /// 与原版一致：图片与普通 HTTP 请求吃同一套书源头。
   ///
-  /// 例外：部分图床（漫蛙 s1.gimg.top）的 Referer 校验白名单是**来源站点**
-  /// 而非图床自身，用图片 origin 会 403。这里按图床 host 后缀给出来源站覆盖，
-  /// key 是图床 host 后缀，value 是要求的 Referer。新增站点往表里加即可。
-  static const Map<String, String> _refererOverrides = <String, String>{
-    'gimg.top': 'https://manwame.com/',
-  };
+  /// 站点专属的 Referer 一律写进书源，代码里不维护按域名的覆盖表 ——
+  /// 否则「在线能看、缓存下来 403」会因两端规则漂移而极难排查。
+  static Map<String, String> imageRequestHeaders(
+    String url, {
+    Map<String, String> sourceHeaders = const <String, String>{},
+  }) =>
+      parseImageUrl(url, baseHeaders: sourceHeaders).headers;
 
-  static Map<String, String> imageRequestHeaders(String url) {
-    final uri = Uri.tryParse(url);
-    final host = uri?.host.toLowerCase() ?? '';
-    String? override;
-    for (final entry in _refererOverrides.entries) {
-      if (host == entry.key || host.endsWith('.${entry.key}')) {
-        override = entry.value;
-        break;
-      }
-    }
-    final origin = uri != null && uri.host.isNotEmpty
-        ? '${uri.scheme}://${uri.host}/'
-        : '';
-    final referer = override ?? origin;
-    return <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      if (referer.isNotEmpty) 'Referer': referer,
-    };
-  }
-
-  /// 与 app 层 `normalizeImageUrl` 同口径（见该文件的注释）。
-  static String? normalizeImageUrl(String? raw) {
-    if (raw == null) return null;
-    var url = raw.trim();
-    if (url.isEmpty) return null;
-    url = url
-        .replaceAll('&amp;', '&')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>');
-    if (url.startsWith('//')) url = 'https:$url';
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme) return null;
-    final scheme = uri.scheme.toLowerCase();
-    if ((scheme != 'http' && scheme != 'https') || uri.host.isEmpty) {
-      return null;
-    }
-    return url;
-  }
+  /// 去掉 `,{...}` 选项与实体后的纯 http(s) 地址。
+  static String? normalizeImageUrl(String? raw) =>
+      image_url.normalizeImageUrl(raw);
 }

@@ -153,6 +153,44 @@ void main() {
     expect('${profile['checkJs']}', contains('请登录'));
   });
 
+  test('Profile 解析顶层数组形态的 loginUi（字段表约定 RowUi[]）', () async {
+    // 回归：内核早期只认 {"chars":[...]}，导致顶层数组源（含 pica）解析出
+    // 空字段 → 登录页无输入框 → 脚本里 email/password 未定义。
+    final id = await addSource(
+      url: '$base/s5b',
+      loginUrl: '<js>1</js>',
+      loginUi: jsonEncode(<Object?>[
+        {'name': 'email', 'type': 'text'},
+        {'name': 'password', 'type': 'password'},
+      ]),
+    );
+    final profile = await callMap('SourceLogin.Profile', [id]);
+    final fields = (profile['fields'] as List).cast<Map>();
+    expect(fields, hasLength(2));
+    expect(fields.map((f) => f['name']), containsAll(['email', 'password']));
+    expect(fields.first['type'], 'text');
+  });
+
+  test('js 登录脚本能拿到顶层数组 loginUi 注入的表单变量', () async {
+    // 端到端钉死整条链路：Profile 解析字段 → 页面收集 form → _runScript 注入。
+    // 直接调 Login 传字段名 email/password，验证脚本读到的是用户填的值。
+    final id = await addSource(
+      url: '$base/s5c',
+      loginUrl:
+          '<js>(function(){ java.ajax("$base/login"); return String(email) + "|" + String(password); })()</js>',
+      loginUi: jsonEncode(<Object?>[
+        {'name': 'email', 'type': 'text'},
+        {'name': 'password', 'type': 'password'},
+      ]),
+    );
+    final result = await callMap('SourceLogin.Login', [
+      id,
+      {'email': 'me@example.com', 'password': 'secret'},
+    ]);
+    expect(result['ok'], true);
+    expect('${result['output']}', 'me@example.com|secret');
+  });
+
   test('js 脚本登录：Set-Cookie 收下并落盘', () async {
     final id = await addSource(
       url: '$base/s6',

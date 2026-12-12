@@ -101,6 +101,7 @@ class PageSlice {
     required this.index,
     required this.blocks,
     required this.startOffset,
+    this.height = 0,
   });
 
   final int index;
@@ -108,6 +109,14 @@ class PageSlice {
 
   /// 本页第一个字符在整章纯文本中的偏移。
   final int startOffset;
+
+  /// 本页正文占用的自然高度（最后一行底线，不含页脚）。
+  ///
+  /// 原版 `TextPage.height` 就是排版累积出的 `durY`，因此**满页也可能略低于版心**，
+  /// 章末那一页通常明显更矮。滚动模式按这个高度堆叠页面：换页时补偿的是
+  /// 「离开的那一页的高度」，跨章时下一章首页紧贴上一页底部 —— 这正是原版
+  /// 跨章看不出接缝的原因。`0` 表示未知（测试里手写的页），渲染层回落到版心高。
+  final double height;
 
   bool get isEmpty => blocks.isEmpty;
 
@@ -323,6 +332,10 @@ class _PageBuilder {
   final List<PageSlice> _pages = [];
   final List<PageBlock> _blocks = [];
   double _used = 0;
+
+  /// 页内最后一个块之后计入的段距。它参与「装不装得下」的判断，
+  /// 但渲染层不会在页尾画这段空白，所以算页高时要扣掉。
+  double _lastSpacing = 0;
   int _pageStartOffset = 0;
 
   void place({
@@ -370,8 +383,10 @@ class _PageBuilder {
     _used += lineHeight;
 
     // 段末间距放不下就丢掉：页脚空白不值得为它单开一页。
+    _lastSpacing = 0;
     if (endsParagraph && _used + spacing <= pageHeight + 0.01) {
       _used += spacing;
+      _lastSpacing = spacing;
     }
   }
 
@@ -381,10 +396,13 @@ class _PageBuilder {
         index: _pages.length,
         blocks: List<PageBlock>.unmodifiable(_blocks),
         startOffset: _pageStartOffset,
+        // 页高 = 正文实际占用（页尾那段段距渲染时不画，这里一并扣掉）。
+        height: math.max(0, _used - _lastSpacing),
       ),
     );
     _blocks.clear();
     _used = 0;
+    _lastSpacing = 0;
   }
 
   List<PageSlice> finish() {

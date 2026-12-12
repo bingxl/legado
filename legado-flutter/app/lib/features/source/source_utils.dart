@@ -282,6 +282,31 @@ class SourceUtils {
         message.contains('无法');
   }
 
+  /// 全选：把**当前可见**的 id 并入已选，返回新集合。
+  ///
+  /// 对齐原版 `BookSourceAdapter.selectAll()` —— 它是 `selected.add(it)` 而非
+  /// 替换整个集合，所以切换分组或搜索后仍然保留的已选项不会被一次「全选」抹掉。
+  /// 传入的 [visible] 是过滤后的列表（原版遍历的也是当前列表项），
+  /// 不可见项不参与全选，避免「看不见的也被选中」。
+  static Set<int> withAllSelected(Set<int> selected, Iterable<int> visible) =>
+      <int>{...selected, ...visible};
+
+  /// 反选：只对**当前可见**项取补集，不可见项的选中状态保留。
+  ///
+  /// 对齐原版 `BookSourceAdapter.revertSelection()`：遍历当前列表项，
+  /// 已选则移出、未选则加入。原版在「已全选」状态下把「取消全选」也映射到
+  /// 它（全选集取补集＝清空）；本实现把「取消选择」独立出来，语义更直白。
+  static Set<int> withInvertedSelection(
+    Set<int> selected,
+    Iterable<int> visible,
+  ) {
+    final next = <int>{...selected};
+    for (final id in visible) {
+      if (!next.remove(id)) next.add(id);
+    }
+    return next;
+  }
+
   /// 从校验消息里抽命中数：`命中 12 条`、`共 340 章`、`正文解析成功(1024 字)`。
   static int? hitCountOf(String message) {
     final patterns = <RegExp>[

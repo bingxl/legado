@@ -21,7 +21,8 @@ export 'src/net/cloudflare.dart'
         CaptchaHandler,
         HostVerification,
         browserSafeHeaders;
-// 分带倒序图：内核只给纯计算的还原参数（带数），像素还原由宿主用 dart:ui 做。
+// 图片二次处理：书源 `imageDecode` 的契约（字节解密 / 像素变换声明）。
+// 带数等参数一律来自书源，内核不按地址猜任何图床的私有算法。
 export 'src/service/cache/image_decode.dart'
     show
         ImageBytesDecode,
@@ -29,4 +30,10 @@ export 'src/service/cache/image_decode.dart'
         ImageDecodeOutcome,
         ImageDecodePlan,
         ImageTransform;
-export 'src/service/cache/image_scramble.dart' show ImageScramble;
+// 图片地址 + 请求头解析：App 的封面/阅读器与内核缓存共用同一份实现，
+// 确保「在线能看、缓存下来 403」不会因两端规则漂移而出现。
+export 'src/util/image_url.dart'
+    show ParsedImageUrl, imageDefaultUserAgent, normalizeImageUrl, parseImageUrl;
+// 正文 `<img>` 扫描：书源可写 `src="URL,{"headers":{…}}"`（原版 imgPattern
+// 语义），App 的正文压平与内核抓取必须用同一套取 src 逻辑。
+export 'src/util/html_img.dart' show ImgTagHit, rewriteImgTags, scanImgTags;

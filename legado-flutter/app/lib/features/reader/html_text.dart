@@ -6,6 +6,8 @@
 /// 对阅读器反而是负担。这里只做容错式压平。
 library;
 
+import 'package:legado_core/legado_core.dart' show rewriteImgTags, scanImgTags;
+
 /// 一章正文的解析结果。
 ///
 /// [paragraphs] 与 [imageUrls] 用同一个下标：某段是图片时段落串为空串，
@@ -30,11 +32,6 @@ class HtmlText {
   /// 正文图片在段落串里的占位符（U+FFFC OBJECT REPLACEMENT CHARACTER）。
   static const String imageMarker = '\uFFFC';
 
-  static final RegExp _imgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false);
-  static final RegExp _imgAttr = RegExp(
-    r'''(?:src|data-src|specialdata-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',
-    caseSensitive: false,
-  );
   static final RegExp _imageLine = RegExp('^$imageMarker(\\d+)\$');
   static final RegExp _comment = RegExp(r'<!--[\s\S]*?-->');
   static final RegExp _hiddenBlock = RegExp(
@@ -99,18 +96,12 @@ class HtmlText {
     // 源码换行/回车在 HTML 里不产生视觉效果，先去掉，防止被当成空段落。
     s = s.replaceAll('\r', '').replaceAll('\n', '');
     // 先把图片换成「所在段落的标记」，后续和其它标签一起压平，位置不会丢。
-    s = s.replaceAllMapped(_imgTag, (match) {
-      final tag = match.group(0) ?? '';
-      String? raw;
-      for (final attr in _imgAttr.allMatches(tag)) {
-        final value = attr.group(1) ?? attr.group(2) ?? attr.group(3) ?? '';
-        if (value.trim().isNotEmpty) {
-          raw = value.trim();
-          break;
-        }
-      }
-      if (raw == null) return '';
-      final url = _decodeEntities(raw);
+    //
+    // 取 src 用内核的 scanImgTags（对齐原版 `AppPattern.imgPattern`）：
+    // 书源可写 `<img src="URL,{"headers":{…}}">`，值里带裸双引号，
+    // 属性正则会在 `,{` 处截断成半截地址。
+    s = rewriteImgTags(s, scanImgTags(s), (hit) {
+      final url = _decodeEntities(hit.src);
       if (url.isEmpty) return '';
       final index = imageUrls.length;
       imageUrls.add(url);

@@ -107,7 +107,28 @@ class AnalyzeRule {
     String? ruleStr, [
     Object? content,
     bool isUrl = false,
-  ]) async {
+  ]) =>
+      _getString(ruleStr, content, isUrl, true);
+
+  /// 取字符串但**不还原 HTML 实体**（对齐原版 `getString(rule, unescape = false)`）。
+  ///
+  /// 正文必须用这个：jsoup 序列化出的 `<img src="URL,{&quot;headers&quot;:…}">`
+  /// 一旦提前还原成裸引号，取图片时花括号配平仍可用、但「裸引号 + 未闭合」
+  /// 这类脏写法会失去唯一的容错信息；更要紧的是原版顺序是先取原文、
+  /// 处理完图片再统一 [htmlUnescape4]，这里照抄以保证行为一致。
+  Future<String> getStringUnescaped(
+    String? ruleStr, [
+    Object? content,
+    bool isUrl = false,
+  ]) =>
+      _getString(ruleStr, content, isUrl, false);
+
+  Future<String> _getString(
+    String? ruleStr,
+    Object? content,
+    bool isUrl,
+    bool unescape,
+  ) async {
     if (ruleStr == null || ruleStr.isEmpty) return '';
     final root = content;
     final rules = splitSourceRule(ruleStr, contentIsJson: isJsonContent(root));
@@ -144,7 +165,7 @@ class AnalyzeRule {
 
     final resultStr = result?.toString() ?? '';
     var str = resultStr;
-    if (str.contains('&')) str = htmlUnescape4(str);
+    if (unescape && str.contains('&')) str = htmlUnescape4(str);
     if (isUrl) {
       if (str.trim().isEmpty) return context.baseUrl;
       return getAbsoluteUrl(context.baseUrl, str);

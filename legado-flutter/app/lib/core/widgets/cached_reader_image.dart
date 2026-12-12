@@ -42,6 +42,7 @@ class CachedReaderImage extends StatelessWidget {
     super.key,
     required this.url,
     this.localPath,
+    this.sourceHeaders = const <String, String>{},
     this.width,
     this.height,
     this.fit = BoxFit.contain,
@@ -57,6 +58,13 @@ class CachedReaderImage extends StatelessWidget {
 
   /// 内核返回的已落盘图片绝对路径；null / 不存在时回落到网络。
   final String? localPath;
+
+  /// 书源 `header` 字段（`Reader.GetContent.imageHeaders` 下发）。
+  ///
+  /// 图片必须与正文请求吃同一套书源头：登录态站点把 token 放在 `header` 里时，
+  /// 图片不带就是「正文能看、图全 403」。优先级低于 URL 尾部的
+  /// `,{"headers":{...}}`，高于软件默认 UA/Referer。
+  final Map<String, String> sourceHeaders;
 
   /// 内核算好的像素变换（来自 `Reader.GetContent.imagePlans`）。
   ///
@@ -85,6 +93,7 @@ class CachedReaderImage extends StatelessWidget {
           url: url,
           bands: bands,
           localPath: localPath,
+          sourceHeaders: sourceHeaders,
           width: width,
           height: height,
           fit: fit,
@@ -124,7 +133,8 @@ class CachedReaderImage extends StatelessWidget {
     return Image.network(
       src,
       // 图片 CDN 防盗链：不带 Referer 会 403（超星图片尤其明显）。
-      headers: imageHeaders(src),
+      // 传原始 url：归一化已剥掉 `,{...}`，书源声明的 headers 只能从原串解析。
+      headers: imageHeaders(url, baseHeaders: sourceHeaders),
       width: width,
       height: height,
       fit: fit,

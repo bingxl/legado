@@ -195,18 +195,86 @@ void main() {
       expect((content['imagePaths'] as Map), hasLength(2));
     });
 
-    test('像素变换只对命中规则的图下发计划，带数由地址推算', () async {
+    test('HTML 属性里的图片头：实体写法完整保留，且正文与 images 同串', () async {
+      // 书源在 @js: 里拼 `<img src="URL,{&quot;headers&quot;:{…}}">`。
+      // 原版 AppPattern.imgPattern 认这种值；内核取 src 必须同样宽松，
+      // 否则会在 `,{` 处截断（症状：图片少几张、正文尾部内容被吞）。
+      // 同时锁住「正文里的 src 与 images 列表是同一个串」——缓存按原始
+      // URL 做 key，两处不同就会「磁盘有图却仍走网络」。
+      final body = '<img src="$base/img/a.png,'
+          '{&quot;headers&quot;:{&quot;X-Url-Token&quot;:&quot;xyz&quot;}}">';
+      final bookId = seedBook(
+        '$base/s4',
+        jsonEncode(<String, Object?>{
+          'content': "@js:return '${body.replaceAll("'", r"\'")}'",
+        }),
+      );
+
+      final content = await callMap('Reader.GetContent', [bookId, 0]);
+      final images = (content['images'] as List).cast<String>();
+      expect(images, hasLength(1));
+      expect(images.single, startsWith('$base/img/a.png'));
+      expect(images.single, contains(',{"headers":{"X-Url-Token":"xyz"}}'));
+      // 正文里保留同一串（尾部选项不剥，由 parseImageUrl 统一解析）。
+      expect(
+        content['html'] as String,
+        contains(',{"headers":{"X-Url-Token":"xyz"}}'),
+      );
+    });
+
+    test('HTML 属性里的图片头：裸引号写法同样完整保留', () async {
+      // 原版 imgPattern 为「值里含裸双引号」专门写了可选分支，书源直接写
+      // `<img src="URL,{"headers":{…}}">` 是合法语法。属性正则遇到它会在
+      // 第一个内层引号处断掉，这里锁住花括号配平扫描的容错。
+      final body = '<img src="$base/img/b.png,'
+          '{"headers":{"X-Url-Token":"uvw"}}">';
+      final bookId = seedBook(
+        '$base/s5',
+        jsonEncode(<String, Object?>{
+          'content': "@js:return '${body.replaceAll("'", r"\'")}'",
+        }),
+      );
+
+      final content = await callMap('Reader.GetContent', [bookId, 0]);
+      final images = (content['images'] as List).cast<String>();
+      expect(images.single, contains(',{"headers":{"X-Url-Token":"uvw"}}'));
+    });
+
+    test('像素变换只对命中规则的图下发计划，带数由书源脚本算出', () async {
       // 同章混排两类地址：只有 sr:1 需要还原，明文图不能带 plan。
       // 正文用 @js: 直接产出两段 <img>，避免依赖站点 HTML 结构。
+      //
+      // 需要还原的那张额外带图片请求头选项：`imageDecode` 脚本必须拿到
+      // **纯地址**（带 `,{…}` 会让它取错文件名），而下发计划仍用原始串
+      // 作 key（App 归一化后匹配）。
       const token = 'YS9iLzAwMDAzLndlYnA';
-      final body = "<img src=\"$base/m/wm:0/sr:1/$token.webp\">"
+      final body = "<img src=\"$base/m/wm:0/sr:1/$token.webp,"
+              '{"headers":{"X-T":"1"}}">'
           "<img src=\"$base/m/wm:0/sr:0/$token.webp\">";
+      // 带数必须由书源自己算（内核不再按地址猜）：这份脚本就是 rouman5 的
+      // 实际写法 —— md5(base64 文件名) 末两位十六进制 % 10 + 5。
+      const decodeJs = r'''
+(function () {
+  var u = String(src || '');
+  var p = u.split('?')[0].split('#')[0];
+  var segs = p.split('/');
+  if (segs.indexOf('sr:1') < 0) return '';
+  var name = segs[segs.length - 1];
+  var dot = name.lastIndexOf('.');
+  var token = dot > 0 ? name.substring(0, dot) : name;
+  if (!token) return '';
+  var path = java.base64Decode(token);
+  if (!path) return '';
+  var hex = String(java.md5Encode(path));
+  var n = parseInt(hex.substring(hex.length - 2), 16);
+  if (isNaN(n)) return '';
+  return JSON.stringify({op: 'bandUnshuffle', bands: n % 10 + 5});
+})()''';
       final bookId = seedBook(
         '$base/s3',
         jsonEncode(<String, Object?>{
           'content': "@js:return '${body.replaceAll("'", r"\'")}'",
-          'imageDecode': "src.indexOf('/sr:1/') >= 0"
-              " ? '{\"op\":\"bandUnshuffle\"}' : ''",
+          'imageDecode': decodeJs,
         }),
       );
 
@@ -220,9 +288,12 @@ void main() {
       expect(map, hasLength(1));
       final entry = map.entries.single;
       expect('${entry.key}', contains('/sr:1/'));
+      // key 是原始串（带 `,{…}`）：App 对两边都做归一化再匹配。
+      expect('${entry.key}', contains(',{"headers"'));
       final value = (entry.value as Map).cast<String, Object?>();
       expect(value['op'], 'bandUnshuffle');
-      // token 的 md5 末两位决定带数，与 ImageScramble 的期望值一致。
+      // 书源脚本按 md5(base64('a/b/00003.webp')) 末两位 0x23 算出 10。
+      // 若脚本拿到的是带 `,{…}` 的整串，token 会算错、这条断言就会失败。
       expect(value['bands'], 10);
     });
   });

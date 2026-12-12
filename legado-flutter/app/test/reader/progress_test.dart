@@ -36,4 +36,19 @@ void main() {
     expect(const ReaderProgress(index: 7, count: 8).label, '8/8');
     expect(const ReaderProgress(index: 3, count: 0).label, '--');
   });
+
+  test('角标百分比：<10% 留一位小数，其余取整，末项恰为 100%', () {
+    expect(formatReadPercent(0), '0.0%');
+    expect(formatReadPercent(0.004), '0.4%');
+    expect(formatReadPercent(0.099), '9.9%');
+    expect(formatReadPercent(0.1), '10%');
+    expect(formatReadPercent(0.4523), '45%');
+    expect(formatReadPercent(0.999), '100%'); // 99.9% 会被误读成「没读完」
+    expect(formatReadPercent(1), '100%');
+  });
+
+  test('角标百分比对越界输入夹紧', () {
+    expect(formatReadPercent(-1), '0.0%');
+    expect(formatReadPercent(2), '100%');
+  });
 }

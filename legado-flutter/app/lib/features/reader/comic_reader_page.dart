@@ -12,6 +12,7 @@ import 'progress.dart';
 import 'widgets/error_retry_view.dart';
 import 'widgets/image_viewer_page.dart';
 import 'widgets/progress_slider.dart';
+import 'widgets/reading_progress_badge.dart';
 
 /// 内核把 zip 的每页存成一章，直接拿章节数当进度条总数会变成「整本几百页」
 /// 一根条，和文字/网络漫画的章内口径不一致。这里在 UI 层按每 50 页切一段，
@@ -272,17 +273,35 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     return Column(
       children: [
         Expanded(
-          child: PageView.builder(
-            controller: _controller,
-            itemCount: _pageCount,
-            onPageChanged: _onPageChanged,
-            itemBuilder: (context, index) => _ComicPage(
-              future: _page(index),
-              onRetry: () {
-                setState(() => _cache.remove(index));
-              },
-              onDoubleTap: () => _openViewer(index),
-            ),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: PageView.builder(
+                  controller: _controller,
+                  itemCount: _pageCount,
+                  onPageChanged: _onPageChanged,
+                  itemBuilder: (context, index) => _ComicPage(
+                    future: _page(index),
+                    onRetry: () {
+                      setState(() => _cache.remove(index));
+                    },
+                    onDoubleTap: () => _openViewer(index),
+                  ),
+                ),
+              ),
+              // 与文字/网络漫画阅读器同一套角标：本地漫画一屏一页，
+              // 「本章页数」对整本而言就是总页数（都按每页一章存进度）。
+              Positioned.fill(
+                child: ReadingProgressBadge(
+                  itemIndex: _index,
+                  itemCount: _pageCount,
+                  bookPercent: readPercentForIndex(_index, _pageCount),
+                  foreground: Colors.white,
+                  chipColor: const Color(0x73000000),
+                  margin: const EdgeInsets.only(right: 12, bottom: 12),
+                ),
+              ),
+            ],
           ),
         ),
         if (_pageCount > 1) _bottomBar(),

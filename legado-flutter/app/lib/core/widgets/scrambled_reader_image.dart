@@ -33,12 +33,23 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
     required this.bands,
     this.localPath,
     this.targetWidth,
+    this.sourceHeaders = const <String, String>{},
   });
 
   final String url;
 
   /// 带数（由书源声明或内核按地址推算），必须 > 1 才有意义。
   final int bands;
+
+  /// 书源 `header` 字段（书源层请求头），优先级低于 URL 处的 `headers`。
+  final Map<String, String> sourceHeaders;
+
+  /// 请求头的稳定字符串键：Map 是身份哈希，直接进 `hashCode` 会让同内容的
+  /// 两个 provider 各自重新下载。
+  String get _sourceHeaderKey {
+    final keys = sourceHeaders.keys.toList()..sort();
+    return keys.map((k) => '$k:${sourceHeaders[k]}').join('\n');
+  }
 
   /// 内核已落盘的原始（仍是乱序的）图片路径；有它就先读本地，断网也能还原。
   final String? localPath;
@@ -206,7 +217,9 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
     final client = HttpClient();
     try {
       final request = await client.getUrl(Uri.parse(src));
-      imageHeaders(src).forEach(request.headers.set);
+      // 传原始 url：归一化已剥掉 `,{...}`，书源声明的 headers 只能从原串解析。
+      imageHeaders(key.url, baseHeaders: key.sourceHeaders)
+          .forEach(request.headers.set);
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(src));
@@ -239,11 +252,18 @@ class ScrambledImageProvider extends ImageProvider<ScrambledImageProvider> {
         other.url == url &&
         other.bands == bands &&
         other.localPath == localPath &&
-        other.targetWidth == targetWidth;
+        other.targetWidth == targetWidth &&
+        other._sourceHeaderKey == _sourceHeaderKey;
   }
 
   @override
-  int get hashCode => Object.hash(url, bands, localPath, targetWidth);
+  int get hashCode => Object.hash(
+        url,
+        bands,
+        localPath,
+        targetWidth,
+        _sourceHeaderKey,
+      );
 
   @override
   String toString() =>
@@ -261,6 +281,7 @@ class ScrambledReaderImage extends StatelessWidget {
     required this.url,
     required this.bands,
     this.localPath,
+    this.sourceHeaders = const <String, String>{},
     this.width,
     this.height,
     this.fit = BoxFit.contain,
@@ -278,6 +299,9 @@ class ScrambledReaderImage extends StatelessWidget {
 
   /// 内核已落盘的原始（仍是乱序的）图片路径；有它就先读本地，断网也能还原。
   final String? localPath;
+
+  /// 书源 `header` 字段（来自 `Reader.GetContent.imageHeaders`）。
+  final Map<String, String> sourceHeaders;
 
   final double? width;
   final double? height;
@@ -299,6 +323,7 @@ class ScrambledReaderImage extends StatelessWidget {
         bands: bands,
         localPath: localPath,
         targetWidth: cacheWidth,
+        sourceHeaders: sourceHeaders,
       ),
       width: width,
       height: height,

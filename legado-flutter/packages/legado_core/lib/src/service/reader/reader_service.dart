@@ -12,6 +12,7 @@ import '../../format/txt_parser.dart';
 import '../../kernel/errors.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
+import '../../util/image_url.dart' show normalizeImageUrl;
 import '../cache/image_cache_service.dart';
 import '../cache/image_decode.dart';
 import '../replacerule/replacement_processor.dart';
@@ -151,6 +152,7 @@ class ReaderService {
             index,
             images,
             origin: book.origin,
+            sourceHeaders: await sourceHeadersFor(book.origin),
           ));
         }
       }
@@ -202,6 +204,7 @@ class ReaderService {
       _daos.chapter.update(chapter);
     }
     final plans = await _imagePlansFor(book, bookId, index, images);
+    final imageHeaders = await sourceHeadersFor(book.origin);
 
     return <String, Object?>{
       'bookId': bookId,
@@ -213,6 +216,11 @@ class ReaderService {
       // 只返回存在的文件，缓存还没下完时自然回落到 Image.network。
       'imagePaths': _images?.cachedPaths(bookId, index, images) ??
           <String, String>{},
+      // 图片请求头里的「书源层」：`header` 字段（静态 JSON + `@js:` 求值）。
+      // UI 拿不到书源规则，图片又必须与正文请求吃同一套书源头（原版
+      // `AnalyzeUrl.headerMap` 就是这么来的），所以由内核算好带下去。
+      // 优先级低于图片 URL 尾部 `,{"headers":{...}}`、高于软件默认头。
+      if (imageHeaders.isNotEmpty) 'imageHeaders': imageHeaders,
       // 像素级变换（分带倒序等）：`原始 URL → {op, bands}`。UI 拿不到书源规则，
       // 又不能让内核做像素操作，所以由内核把「这张图该怎么还原」算好带下去。
       // 只返回真正需要变换的图，明文图不占字段。
@@ -224,6 +232,30 @@ class ReaderService {
       'nextIndex': index + 1 < total ? index + 1 : -1,
       'totalChapters': total,
     };
+  }
+
+  /// 书源 `header` 字段的完整值（静态 JSON + `@js:` 求值），供图片请求使用。
+  ///
+  /// 图片与正文请求必须吃同一套书源头：登录态站点常把 token 放在 `header`
+  /// 里（`@js: java.get('token')` 拼 Bearer），图片若不带就是「正文能看、图
+  /// 全 403」。书源找不到或求值失败时返回空表，退回软件默认头。
+  ///
+  /// 公开给其它「下载图片的出口」复用（当前是 EPUB 导出）：只要出口
+  /// 自己拼头，就会与阅读器链路漂移成两套规则。
+  Future<Map<String, String>> sourceHeadersFor(String? origin) async {
+    final fetch = _sourceFetch;
+    if (fetch == null || origin == null || origin.isEmpty) {
+      return const <String, String>{};
+    }
+    final source = fetch.sourceByUrl(origin);
+    if (source == null) return const <String, String>{};
+    try {
+      return await fetch.headersOfAsync(source);
+    } on Object {
+      // 书源 header 规则写坏了（脚本抛错、JSON 不合法）：退回默认头即可，
+      // 不让整章正文因此失败。`headersOfAsync` 内部已记录求值失败的原因。
+      return const <String, String>{};
+    }
   }
 
   /// 本章需要像素变换的图片：`原始 URL → {op, bands}`。
@@ -245,11 +277,15 @@ class ReaderService {
     final source = _sourceFetch?.sourceByUrl(book.origin);
     final out = <String, Object?>{};
     for (final url in images) {
+      // 下发给 App 的 key 是原始串（UI 侧同样归一化后匹配），但**跑规则必须
+      // 用纯地址**：书源可在图片 URL 尾部带 `,{"headers":…}`，把整串交给
+      // `imageDecode` 脚本会污染它取文件名/算签名（JSON 里的域名还含 `.`）。
+      final pureUrl = normalizeImageUrl(url) ?? url;
       var plan = source == null
           ? null
-          : ImageDecodeContracts.staticTransformFor(source, url);
+          : ImageDecodeContracts.staticTransformFor(source);
       plan ??= _images?.planOf(bookId, index, url);
-      plan ??= await _probePlan(source, url);
+      plan ??= await _probePlan(source, pureUrl);
       if (plan != null) out[url] = plan.toJson();
     }
     return out;
@@ -650,6 +686,7 @@ class ReaderService {
         index,
         images,
         origin: origin,
+        sourceHeaders: await sourceHeadersFor(origin),
       );
       if (bytes <= 0 || _closed) return;
       final current = _daos.chapterCache.get(bookUrl, index);

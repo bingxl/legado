@@ -852,11 +852,19 @@ class LoginService {
     } on FormatException {
       return const [];
     }
-    if (decoded is! Map) return const [];
-    final chars = decoded['chars'];
-    if (chars is! List) return const [];
+    // 字段表（附录 3.2）约定 loginUi 是 RowUi[] —— 顶层 JSON 数组字符串，
+    // 这是 Kotlin 原版与所有现有书源的写法。老版本也曾把它包进
+    // {"chars":[...]}，两种形态都要认。只认后者会让顶层数组的源解析出
+    // 空字段：登录页没有输入框 → form 为空 → 脚本里的 email/password
+    // 等表单变量未注入，表现为「登录脚本里的 email 是未定义的」。
+    final List? rows = switch (decoded) {
+      final List v => v,
+      final Map m when m['chars'] is List => m['chars'] as List,
+      _ => null,
+    };
+    if (rows == null) return const [];
     return [
-      for (final item in chars)
+      for (final item in rows)
         if (item is Map)
           LoginFieldView(
             name: '${item['name'] ?? ''}',

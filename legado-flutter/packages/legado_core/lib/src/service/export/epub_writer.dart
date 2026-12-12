@@ -18,6 +18,9 @@ import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' show parseFragment;
 
+import '../../util/html_img.dart';
+import '../../util/image_url.dart' show parseImageUrl;
+
 /// 一章正文。
 class EpubChapter {
   const EpubChapter({
@@ -111,7 +114,13 @@ Future<List<int>> buildEpub(
 
   final chapterEntries = <_ChapterEntry>[];
   for (final chapter in book.chapters) {
-    final fragment = parseFragment(chapter.html);
+    // 正文里的 `<img src="URL,{"headers":{…}}">` 自带裸双引号：DOM 解析会把
+    // 属性截成 `…,{`，剩下的 `"headers":…` 变成垃圾属性甚至吞掉后续标签。
+    // 先按原版 `imgPattern` 语义把 src 归一化成纯地址，原始串留给
+    // imageFetcher（它要用 `,{…}` 里的请求头）。
+    final rawSrcByUrl = <String, String>{};
+    final html = _normalizeImgSrcs(chapter.html, rawSrcByUrl);
+    final fragment = parseFragment(html);
     for (final img in fragment.querySelectorAll('img')) {
       final src = img.attributes['src']?.trim() ?? '';
       if (src.isEmpty || !src.startsWith('http')) continue;
@@ -119,7 +128,8 @@ Future<List<int>> buildEpub(
         img.attributes['src'] = '../${imageNames[src]}';
         continue;
       }
-      final image = imageFetcher == null ? null : await imageFetcher(src);
+      final rawSrc = rawSrcByUrl[src] ?? src;
+      final image = imageFetcher == null ? null : await imageFetcher(rawSrc);
       if (image == null || image.bytes.isEmpty) continue;
       final name = 'images/img_${imageNames.length + 1}.${_safeExtension(image.extension)}';
       imageNames[src] = name;
@@ -404,3 +414,22 @@ String _xmlText(String value) => value
     .replaceAll('>', '&gt;');
 
 String _xmlAttr(String value) => _xmlText(value).replaceAll('"', '&quot;');
+
+/// 把正文 `<img>` 的 src 归一化成纯地址，原始串（含 `,{…}` 请求头）存进
+/// [rawByUrl] 供下载时使用。
+///
+/// 必须跑在 `parseFragment` 之前：书源写的
+/// `<img src="URL,{"headers":{"Referer":"…"}}">` 值里是**裸双引号**，
+/// DOM 解析会把 attr 截成 `…,{`，剩余的 `"headers":…` 沦为垃圾属性，
+/// 严重时把紧随其后的标签整段吞掉。
+String _normalizeImgSrcs(String html, Map<String, String> rawByUrl) {
+  final hits = scanImgTags(html);
+  return rewriteImgTags(html, hits, (hit) {
+    final parsed = parseImageUrl(hit.src);
+    final url = parsed.url;
+    // 非 http(s)（`pdf://`、`data:`、相对路径）原样保留，交给后续逻辑。
+    if (url == null) return hit.tag;
+    rawByUrl.putIfAbsent(url, () => hit.src);
+    return '<img src="${_xmlAttr(url)}">';
+  });
+}

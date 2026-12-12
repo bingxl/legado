@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import '../../domain/book_source.dart';
 import '../../rules/source_rules.dart';
-import 'image_scramble.dart';
 
 /// 图片二次处理计划。
 ///
@@ -40,7 +39,11 @@ final class ImageTransform extends ImageDecodePlan {
 
   final String op;
 
-  /// 带数；`null` 表示由宿主按图片地址推算（`ImageScramble.bandCount`）。
+  /// 带数，由书源声明。
+  ///
+  /// `null` 表示书源只写了 `op` 没给参数 —— 宿主无法还原（带数是多少是站点
+  /// 私有算法，只有书源知道），按原图渲染。不要在这里按地址猜：那等于把
+  /// 某个图床的签名规则写进软件。
   final int? bands;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -91,19 +94,21 @@ abstract final class ImageDecodeContracts {
   /// 而这条规则其实只依赖图片地址。静态声明把 plan 变成 O(1) 可判定，
   /// 与 JS 返回值共用同一份 JSON 契约，不影响原版语义（原版对这段字符串
   /// 执行 JS 会报错并落到「不解密」，行为上是退化为原图）。
-  static ImageTransform? staticTransformOf(String? rule, {String? url}) {
+  ///
+  /// 注意静态写法没法逐图给不同带数：一段 JSON 对全章统一生效。带数随图片
+  /// 变化的站点（用文件名 md5 算带数的那类）必须写 `@js:`，在脚本里自己算。
+  static ImageTransform? staticTransformOf(String? rule) {
     final text = rule?.trim();
     if (text == null || !text.startsWith('{')) return null;
-    return _transformOfJson(text, url: url);
+    return _transformOfJson(text);
   }
 
   /// 书源当前生效的静态变换声明（含封面分支）。
   static ImageTransform? staticTransformFor(
-    BookSource source,
-    String url, {
+    BookSource source, {
     bool isCover = false,
   }) =>
-      staticTransformOf(ruleOf(source, isCover: isCover), url: url);
+      staticTransformOf(ruleOf(source, isCover: isCover));
 
   /// 解析 JS 返回值。
   ///
@@ -112,16 +117,15 @@ abstract final class ImageDecodeContracts {
   /// 一本书直接变成破图）。
   static ImageDecodeOutcome? outcomeOf(
     Object? value,
-    Uint8List original, {
-    String? url,
-  }) {
+    Uint8List original,
+  ) {
     if (value == null) return ImageDecodeOutcome(original);
     if (value is String) {
       final text = value.trim();
       // 空串 = 规则判断「这张图不用处理」，与「解密失败」必须区分开：
       // 前者很常见（同章里明文图与密文图混排），后者要记日志。
       if (text.isEmpty) return ImageDecodeOutcome(original);
-      final transform = _transformOfJson(text, url: url);
+      final transform = _transformOfJson(text);
       if (transform != null) {
         return ImageDecodeOutcome(original, transform: transform);
       }
@@ -175,7 +179,10 @@ abstract final class ImageDecodeContracts {
   }
 
   /// 解析 `{"op":"bandUnshuffle","bands":13}` 形式的变换声明。
-  static ImageTransform? _transformOfJson(String text, {String? url}) {
+  ///
+  /// `bands` 只从书源声明里取，绝不按 `url` 猜测：带数算法是站点私有知识
+  /// （例如用文件名 md5 末两位取模），写在这里就等于给某一个图床开后门。
+  static ImageTransform? _transformOfJson(String text) {
     if (!text.startsWith('{')) return null;
     Object? decoded;
     try {
@@ -187,10 +194,9 @@ abstract final class ImageDecodeContracts {
     final op = decoded['op'];
     if (op is! String || op.trim().isEmpty) return null;
     final rawBands = decoded['bands'];
-    var bands = rawBands is num
+    final bands = rawBands is num
         ? rawBands.toInt()
         : int.tryParse('${rawBands ?? ''}'.trim());
-    bands ??= url == null ? null : ImageScramble.bandCount(url);
     return ImageTransform(op.trim(), bands: bands);
   }
 

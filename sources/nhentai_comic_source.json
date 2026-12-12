@@ -1,0 +1,59 @@
+[
+  {
+    "bookSourceType": 2,
+    "bookSourceUrl": "https://nhentai.net",
+    "bookSourceName": "nhentai",
+    "bookSourceGroup": "漫画,同人",
+    "bookSourceComment": "nhentai 官方 v2 匿名 API 图片源（bookSourceType=2）。网站本体在 Cloudflare 后，但 /api/v2 目前无挑战，图片直连 i*.nhentai.net，故无需网页登录。\n搜索 /api/v2/search?query=&sort=&page=（query 不能为空，空词用 *），支持 tag:\"x\"、artist:x、-x、pages:>20 等站内语法；详情 /api/v2/galleries/{id} 一次返回 tags 与 pages 全量图片清单，所以目录只有一章「正文」，正文规则直接把 pages 拼成 <img>。\n图片域名用 /api/v2/cdn 给出的 image_servers（失败时回退 i1..i4.nhentai.net），并在 java.put 里缓存；路径偶有双扩展名（cover.webp.webp），拼 URL 前去掉。封面/图片带 Referer https://nhentai.net/。本机直连 nhentai.net 可能超时，需代理（插件 vpnHint=true）。",
+    "enabled": true,
+    "enabledExplore": true,
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\", \"Accept\": \"application/json\", \"Referer\": \"https://nhentai.net/\"}",
+    "concurrentRate": "2/1000",
+    "searchUrl": "/api/v2/search?query={{java.encodeURI(key||'*')}}&sort=date&page={{page}}",
+    "exploreUrl": "最新::/api/v2/search?query=*&sort=date&page={{page}}\n今日热门::/api/v2/search?query=*&sort=popular-today&page={{page}}\n本周热门::/api/v2/search?query=*&sort=popular-week&page={{page}}\n本月热门::/api/v2/search?query=*&sort=popular-month&page={{page}}\n总热门::/api/v2/search?query=*&sort=popular&page={{page}}\n中文::/api/v2/search?query=language:chinese&sort=date&page={{page}}\n日文::/api/v2/search?query=language:japanese&sort=date&page={{page}}\n英文::/api/v2/search?query=language:english&sort=date&page={{page}}\n同人志::/api/v2/search?query=category:doujinshi&sort=date&page={{page}}\n漫画::/api/v2/search?query=category:manga&sort=date&page={{page}}",
+    "ruleSearch": {
+      "bookList": "@json:$.result[*]",
+      "name": "@js:(function(){var o=result;return (o&&(o.english_title||o.japanese_title))||String(o&&o.id||'');})()",
+      "author": "",
+      "kind": "@js:(function(){var ids=(result&&result.tag_ids)||[];function L(id){return id===29963?'中文':id===6346?'日文':id===12227?'英文':'';}for(var i=0;i<ids.length;i++){var v=L(ids[i]);if(v)return v;}return '';})()",
+      "coverUrl": "@js:(function(){\nvar OPT=','+JSON.stringify({headers:{Referer:'https://nhentai.net/'}});\nvar V=result&&result.thumbnail;\nvar p=(typeof V==='string')?V:(V&&V.path);\nif(!p)return '';\np=String(p).replace(/(\\.(?:jpg|jpeg|png|webp|gif))(?:\\.(?:jpg|jpeg|png|webp|gif))+$/i,'$1');\nif(/^https?:/i.test(p))return p+OPT;\nreturn 'https://t1.nhentai.net/'+p.replace(/^\\/+/,'')+OPT;\n})()",
+      "bookUrl": "@js:(function(){var id=result&&result.id;return 'https://nhentai.net/api/v2/galleries/'+id;})()"
+    },
+    "ruleExplore": {
+      "bookList": "@json:$.result[*]",
+      "name": "@js:(function(){var o=result;return (o&&(o.english_title||o.japanese_title))||String(o&&o.id||'');})()",
+      "author": "",
+      "kind": "@js:(function(){var ids=(result&&result.tag_ids)||[];function L(id){return id===29963?'中文':id===6346?'日文':id===12227?'英文':'';}for(var i=0;i<ids.length;i++){var v=L(ids[i]);if(v)return v;}return '';})()",
+      "coverUrl": "@js:(function(){var t=result&&result.thumbnail;var p=(typeof t==='string')?t:(t&&t.path);if(!p)return '';if(/^https?:/i.test(p))return p;p=String(p).replace(/(\\.(?:jpg|jpeg|png|webp|gif))(?:\\.(?:jpg|jpeg|png|webp|gif))+$/i,'$1');return 'https://t1.nhentai.net/'+p.replace(/^\\/+/,'');})()",
+      "bookUrl": "@js:(function(){var id=result&&result.id;return 'https://nhentai.net/api/v2/galleries/'+id;})()"
+    },
+    "ruleBookInfo": {
+      "init": "",
+      "name": "@js:(function(){var t=result&&result.title;return (t&&(t.english||t.pretty||t.japanese))||'';})()",
+      "author": "@js:(function(){var tags=(result&&result.tags)||[],a=[];for(var i=0;i<tags.length;i++){if(tags[i].type==='artist'||tags[i].type==='group')a.push(tags[i].name);}return a.join(', ');})()",
+      "intro": "@js:(function(){var tags=(result&&result.tags)||[],o={};['parody','character','tag'].forEach(function(k){var a=[];for(var i=0;i<tags.length;i++)if(tags[i].type===k)a.push(tags[i].name);if(a.length)o[k]=a;});return JSON.stringify(o);})()",
+      "kind": "@js:(function(){var tags=(result&&result.tags)||[],a=[];for(var i=0;i<tags.length;i++){if(tags[i].type==='category'||tags[i].type==='language')a.push(tags[i].name);}return a.join(', ');})()",
+      "coverUrl": "@js:(function(){\nvar OPT=','+JSON.stringify({headers:{Referer:'https://nhentai.net/'}});\nvar V=result&&result.cover;\nvar p=(typeof V==='string')?V:(V&&V.path);\nif(!p)return '';\np=String(p).replace(/(\\.(?:jpg|jpeg|png|webp|gif))(?:\\.(?:jpg|jpeg|png|webp|gif))+$/i,'$1');\nif(/^https?:/i.test(p))return p+OPT;\nreturn 'https://t1.nhentai.net/'+p.replace(/^\\/+/,'')+OPT;\n})()",
+      "tocUrl": "",
+      "lastChapter": "正文",
+      "canReName": "true"
+    },
+    "ruleToc": {
+      "chapterList": "@js:(function(){return [{name:'正文',url:baseUrl}];})()",
+      "chapterName": "@js:(function(){return result.name;})()",
+      "chapterUrl": "@js:(function(){return result.url;})()"
+    },
+    "ruleContent": {
+      "content": "@js:\n(function () {\n    var OPT=','+JSON.stringify({headers:{Referer:'https://nhentai.net/'}});\n    var d = (typeof result === 'string') ? JSON.parse(result) : result;\n    var pages = (d && d.pages) || [];\n    var servers = ['https://i1.nhentai.net', 'https://i2.nhentai.net', 'https://i3.nhentai.net', 'https://i4.nhentai.net'];\n    var cached = java.get('nh_img');\n    if (cached) { try { var a = JSON.parse(cached); if (a && a.length) servers = a; } catch (e) {} }\n    if (!java.get('nh_img')) {\n        try {\n            var cdn = JSON.parse(java.ajax('https://nhentai.net/api/v2/cdn'));\n            if (cdn && cdn.image_servers && cdn.image_servers.length) {\n                servers = cdn.image_servers;\n                java.put('nh_img', JSON.stringify(servers));\n            }\n        } catch (e) {}\n    }\n    var fix = function (p) { return String(p || '').replace(/(\\.(?:jpg|jpeg|png|webp|gif))(?:\\.(?:jpg|jpeg|png|webp|gif))+$/i, '$1'); };\n    var out = '';\n    for (var i = 0; i < pages.length; i++) {\n        var p = fix(pages[i] && pages[i].path);\n        if (!p) continue;\n        var s = servers[i % servers.length];\n        out += '<img src=\"' + s + '/' + p.replace(/^\\/+/, '') + OPT + '\">';\n    }\n    return out;\n})()",
+      "title": "",
+      "nextContentUrl": "",
+      "imageStyle": "FULL",
+      "sourceRegex": "",
+      "replaceRegex": "",
+      "webJs": ""
+    },
+    "customOrder": 0,
+    "weight": 0,
+    "respondTime": 180000
+  }
+]

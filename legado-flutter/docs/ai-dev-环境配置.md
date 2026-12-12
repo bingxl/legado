@@ -92,7 +92,7 @@ dart run skills@ get
 |----|-----|
 | Flutter | `C:\Users\bingx\fvm\versions\stable` → 3.38.3 stable |
 | Dart | 3.10.1 stable |
-| JDK | `C:\Program Files\Microsoft\jdk-21.0.7.6-hotspot`（Gradle 8.14 最高 LTS） |
+| JDK | `C:\Program Files\Java\jdk-25.0.5.1`（Gradle 9.2.1 支持 Java 25；daemon 版本由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` 钉死，`gradle.properties` 不再写 `org.gradle.java.home`） |
 | Android SDK | `C:\Users\bingx\AppData\Local\Android\Sdk` |
 
 ## 四、构建命令
@@ -111,7 +111,7 @@ FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
 |------|------|------|
 | `flutter pub get` 502 | `PUB_HOSTED_URL` 未设/不通 | 设 `https://pub.flutter-io.cn` |
 | 构建卡在下载引擎产物 | `FLUTTER_STORAGE_BASE_URL` 指向 TUNA | 改 `https://storage.flutter-io.cn` |
-| `Unsupported class file major version 69` | Gradle 撞 Java 25 | `org.gradle.java.home` 指向 JDK 21 |
+| `Unsupported class file major version 69` | Gradle 版本过低（8.14 及以前）却撞上 Java 25 的 class 文件 | 本项目已用 Gradle 9.2.1 + JDK 25，此错不再出现；若见到说明 wrapper 被改回了旧版 |
 | `Build was configured to prefer settings repositories...` | init.gradle 里用了 `allprojects { repositories }` | 只在 settings 层加仓库 |
 | `CMake 3.22.1 not found` | Flutter 插件无条件 forceNdkDownload | `pip install cmake==3.22.1` |
 | npx skills SSL 错误 | GitHub 直连中断 | 先 clone 再本地安装 |

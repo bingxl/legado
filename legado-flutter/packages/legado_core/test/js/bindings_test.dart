@@ -84,6 +84,24 @@ void main() {
       expect(seen, ['https://a']);
     });
 
+    test('get(url, headers) 把请求头透传给网络层（原版 JsExtensions 语义）', () async {
+      final seen = <Object?>[];
+      final java = createJavaObject(
+        get: (url, body, headers) {
+          seen.addAll([url, body, headers]);
+          return 'OK';
+        },
+      );
+      final v = await run(
+        'java.get("https://a", {"Referer":"https://origin/"})',
+        bindings: {'java': java},
+      );
+      expect(v, 'OK');
+      expect(seen[0], 'https://a');
+      expect(seen[1], isNull);
+      expect((seen[2] as Map)['Referer'], 'https://origin/');
+    });
+
     test('ajax 未注入时报清晰错误', () async {
       final java = createJavaObject();
       final e = await expectError('java.ajax("u")', bindings: {'java': java});
@@ -99,6 +117,23 @@ void main() {
       expect(
         await run('java.md5Encode16("abc")', bindings: {'java': java}),
         '3cd24fb0d6963f7d',
+      );
+    });
+
+    test('hmacSha256Hex / sha256Hex（RFC 4231 向量）', () async {
+      final java = createJavaObject();
+      // HMAC-SHA256(key="key", data="The quick brown fox jumps over the lazy dog")
+      expect(
+        await run(
+          'java.hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog")',
+          bindings: {'java': java},
+        ),
+        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8',
+      );
+      // SHA-256("abc")
+      expect(
+        await run('java.sha256Hex("abc")', bindings: {'java': java}),
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       );
     });
 

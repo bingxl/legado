@@ -50,9 +50,41 @@ void main() {
     server.listen((request) async {
       final response = request.response;
       final path = request.uri.path;
+      const png = <int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      // 防盗链图床：只认「书源 header」里的 X-Src-Token（默认头里没有它）。
+      if (path == '/img/guarded.png') {
+        if (request.headers.value('X-Src-Token') != 'abc') {
+          response.statusCode = HttpStatus.forbidden;
+          await response.close();
+          return;
+        }
+        response.headers.contentType = ContentType('image', 'png');
+        response.add(png);
+        await response.close();
+        return;
+      }
+      // 防盗链图床：只认「图片 URL 尾部 `,{"headers":…}`」里的 X-Url-Token。
+      // 这条链以前是坏的（导出自己拼 Referer，忽略书源 header 与 URL 选项）。
+      if (path == '/img/urlopt.png') {
+        if (request.headers.value('X-Url-Token') != 'xyz') {
+          response.statusCode = HttpStatus.forbidden;
+          await response.close();
+          return;
+        }
+        response.headers.contentType = ContentType('image', 'png');
+        response.add(png);
+        await response.close();
+        return;
+      }
+      // 永远 403：用于验证单图失败时保留外链、不影响整本导出。
+      if (path == '/img/denied.png') {
+        response.statusCode = HttpStatus.forbidden;
+        await response.close();
+        return;
+      }
       if (path == '/cover.jpg' || path == '/img/1.png') {
         response.headers.contentType = ContentType('image', 'png');
-        response.add(<int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        response.add(png);
         await response.close();
         return;
       }
@@ -65,7 +97,19 @@ void main() {
         '/toc' => '''<ul>
 <li><a href="/ch/1">第一章 起</a></li>
 <li><a href="/ch/2">第二章 承</a></li></ul>''',
-        '/ch/1' => '<div id="content">正文一<img src="/img/1.png"></div>',
+        // 三张图：靠书源 header 过防盗链、靠图片 URL 尾部 `,{"headers":…}`
+        // 过防盗链、以及永远 403（确认单图失败只降级成外链，不中断导出）。
+        //
+        // 页面里必须写 `&quot;`：这是 jsoup 序列化属性值的输出形态，也是
+        // 真实书源命中 CSS `@html` 时内核拿到的样子（裸引号由 `@js:`
+        // 直接拼 HTML 时才会出现，两条路径都必须支持）。
+        '/ch/1' =>
+          '<div id="content">正文一'
+              '<img src="$base/img/guarded.png">'
+              '<img src="$base/img/urlopt.png,'
+              '{&quot;headers&quot;:{&quot;X-Url-Token&quot;:&quot;xyz&quot;}}">'
+              '<img src="$base/img/denied.png">'
+              '</div>',
         '/ch/2' => '<div id="content">正文二<script>bad()</script></div>',
         _ => '<html></html>',
       };
@@ -98,6 +142,8 @@ void main() {
       'bookSourceName': '导出源',
       'bookSourceGroup': '测试',
       'enabled': true,
+      // 书源级 header：导出的图片必须吃到它，否则防盗链图床全 403。
+      'header': jsonEncode(<String, Object?>{'X-Src-Token': 'abc'}),
       'ruleBookInfo': jsonEncode({
         'name': 'h1.name@text',
         'author': 'span@text',
@@ -223,6 +269,31 @@ void main() {
     final nav = content('OEBPS/nav.xhtml');
     expect(nav, contains('第一章 起'));
     expect(nav, contains('第二章 承'));
+  });
+
+  test('导出插图吃书源 header 与图片 URL 尾部 headers，单图失败只降级成外链', () async {
+    final id = await addSourceAndBook();
+    final result = await callMap('Export.Book', [id, '', '']);
+    final archive =
+        ZipDecoder().decodeBytes(await File('${result['path']}').readAsBytes());
+
+    // 封面 + guarded + urlopt 两张插图；永远 403 的那张不入包。
+    final images = archive.files
+        .map((f) => f.name)
+        .where((n) => n.startsWith('OEBPS/images/'))
+        .toList();
+    expect(images, hasLength(3));
+
+    final chapter = utf8.decode(
+      archive.files
+          .firstWhere((f) => f.name == 'OEBPS/text/chapter_0000.xhtml')
+          .content as List<int>,
+    );
+    // 两张图都改成了包内路径 = 都下载成功：一张靠书源 `header` 的
+    // X-Src-Token，一张靠图片 URL 尾部 `,{"headers":…}` 的 X-Url-Token。
+    expect('../images/img_'.allMatches(chapter).length, 2);
+    // 403 那张保留原始外链：单图失败只降级，不中断整本导出。
+    expect(chapter, contains('denied.png'));
   });
 
   test('未知书 ID 返回 NOT_FOUND', () async {

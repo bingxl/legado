@@ -22,6 +22,7 @@ import 'widgets/overscroll_accumulator.dart';
 import 'widgets/reader_menu.dart';
 import 'widgets/reader_pager.dart';
 import 'widgets/reader_scroll_view.dart';
+import 'widgets/reading_progress_badge.dart';
 import 'widgets/tts_sheet.dart';
 
 /// 阅读页入口。
@@ -492,6 +493,9 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
                           alignment: Alignment.topCenter,
                           child: LinearProgressIndicator(minHeight: 2),
                         ),
+                      // 进度角标必须夹在正文与菜单之间：菜单展开时它让位，
+                      // 菜单收起时它才浮在正文之上。
+                      Positioned.fill(child: _progressBadge(background)),
                       Positioned.fill(
                         child: ReaderMenuOverlay(
                           controller: _controller,
@@ -536,11 +540,43 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
             url: url,
             localPath: _controller.imagePathOf(url),
             transform: _controller.planOf(url),
+            sourceHeaders: _controller.imageHeadersOf(url),
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             errorBuilder: (_, _, _) => viewerImageErrorPlaceholder,
           );
         },
+      ),
+    );
+  }
+
+  /// 右下角进度角标：`当前页/本章页数` + `全书百分比`，单独一层浮在正文之上。
+  ///
+  /// 三个不显示的场景都有理由：菜单展开时底部已有进度条（会把角标压在面板下）、
+  /// 正文加载中与错误态没有页码可报。用 `AnimatedOpacity` 而不是 `if` 切换，
+  /// 是为了菜单开合、换章加载时角标淡入淡出，不会一帧里突然出现/消失。
+  Widget _progressBadge(ReaderBackground background) {
+    final controller = _controller;
+    final isManga = controller.isManga;
+    final count = isManga ? controller.imageCount : controller.pageCount;
+    final visible =
+        !_menu && !controller.loading && controller.error == null && count > 0;
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: ReadingProgressBadge(
+        itemIndex: isManga ? controller.imageIndex : controller.pageIndex,
+        itemCount: count,
+        bookPercent: controller.bookReadPercent,
+        foreground: background.textColor,
+        // 漫画页是整屏图片，浅色 chip 会糊在图上；文字页用主题低调色。
+        chipColor: isManga ? const Color(0x73000000) : null,
+        showItemCount: controller.style.showPageNumber,
+        margin: EdgeInsets.only(
+          right: controller.style.pagePadding.right,
+          bottom: controller.style.pagePadding.bottom,
+        ),
       ),
     );
   }
@@ -572,31 +608,41 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
         _controller.hasContent ? '本章暂无正文' : '本章内容为空，可能被屏蔽或需要购买',
       );
     }
+    // 页码交给右下角进度角标：页脚这一处同时关掉，否则同一个数字会出现两次
+    // （`showPageNumber` 仍是「要不要显示页码」的总开关，角标跟着它走）。
+    final style = _controller.style.copyWith(showPageNumber: false);
+    final footerInset = ReadingProgressBadge.footerInset(
+      showItemCount: _controller.style.showPageNumber,
+    );
     if (_controller.style.pageTurn == PageTurnMode.scroll) {
       return ReaderScrollView(
         key: _scrollKey,
         controller: _controller,
-        style: _controller.style,
+        style: style,
         menuVisible: _menu,
+        footerTrailingInset: footerInset,
         onTapCenter: _toggleMenu,
         onBoundary: _showBoundaryHint,
         onImageDoubleTap: (url) =>
             _openImageViewer(_controller.inlineImages, url),
         localImagePath: _controller.imagePathOf,
         imageTransform: _controller.planOf,
+        imageSourceHeaders: _controller.imageHeadersOf,
       );
     }
     return ReaderPager(
       key: _pagerKey,
       controller: _controller,
-      style: _controller.style,
+      style: style,
       menuVisible: _menu,
+      footerTrailingInset: footerInset,
       onTapCenter: _toggleMenu,
       onBoundary: _showBoundaryHint,
       onImageDoubleTap: (url) =>
           _openImageViewer(_controller.inlineImages, url),
       localImagePath: _controller.imagePathOf,
       imageTransform: _controller.planOf,
+      imageSourceHeaders: _controller.imageHeadersOf,
     );
   }
 
@@ -940,6 +986,7 @@ class _MangaViewState extends State<_MangaView> {
                 url: url,
                 localPath: widget.controller.imagePathOf(url),
                 transform: widget.controller.planOf(url),
+                sourceHeaders: widget.controller.imageHeadersOf(url),
                 index: index,
                 textColor: textColor,
                 // 下面两个回调共用同一个入口：同一手势只会被确认一次，
@@ -967,6 +1014,7 @@ class _MangaImage extends StatelessWidget {
     required this.url,
     this.localPath,
     this.transform,
+    this.sourceHeaders = const <String, String>{},
     required this.index,
     required this.textColor,
     this.onTap,
@@ -980,6 +1028,10 @@ class _MangaImage extends StatelessWidget {
 
   /// 内核算好的像素变换（书源声明式解密），没有则按原图渲染。
   final ImageTransform? transform;
+
+  /// 书源层请求头（`Reader.GetContent.imageHeaders`）。
+  final Map<String, String> sourceHeaders;
+
   final int index;
   final Color textColor;
   final VoidCallback? onTap;
@@ -996,6 +1048,7 @@ class _MangaImage extends StatelessWidget {
       url: url,
       localPath: localPath,
       transform: transform,
+      sourceHeaders: sourceHeaders,
       width: double.infinity,
       fit: BoxFit.fitWidth,
       filterQuality: FilterQuality.medium,
