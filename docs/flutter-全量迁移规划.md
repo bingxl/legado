@@ -114,7 +114,9 @@ final books = await LegadoCore.instance.call('Shelf.ListBooks', [0]);
 | 开关 | `preDownloadNum`（默认 10，`<2` 等于关闭预取） | `cache.autoCache`（默认开）+ `cache.preDownloadNum`（默认 10，0 = 只缓存读过的章） |
 | 命中判定 | 缓存文件存在即命中 | 同序号 **且** 章节 URL 一致才命中（目录改版自动失效） |
 | 过期 | **没有时间过期**：只有手动清理，以及漫画图片按 `imageRetainNum` 保留最近 N 章 | 同样默认永不过期；额外提供 `cache.expireDays`（0 = 关闭，>0 时进程内首次阅读时清一次） |
-| 手动缓存 | `CacheBook.start` + `CacheActivity` | `Cache.Start` 走 `refresh` 重抓，不吃旧缓存；页面提供「缓存未缓存章节」(`missing`) 与「全部重新缓存」(`all`) |
+| 手动缓存 | `CacheBook.start` + `CacheActivity` | `Cache.Start` 默认按设置 `cache.downloadReadCache` 先读缓存（命中即跳过、只补图），显式 `refresh=true` 才强制重抓；页面提供「缓存未缓存章节」(`missing`) 与「全部重新缓存」(`all` + `refresh`) |
+| 下载进度 | `CacheBookService` 前台服务 + 通知栏 `正在下载/等待中/失败/成功` | `Cache.Progress`（缓存任务 + 阅读预取合成一份）→ App 每秒轮询 → Android 普通通知（含进度条与取消）；不做前台服务，切后台后不承诺继续下载 |
+| 失败重试 | `errorDownloadMap < 3`，间隔 1 秒 | 同：缓存任务与阅读预取都重试 3 次、间隔 1 秒 |
 | 手动刷新正文 | 阅读页没有专门的刷新入口，只能清除缓存后重进 | 阅读菜单「刷新正文」→ `Reader.GetContent(refresh:true)`：同时清 app 内存缓存与 `chapter_cache`，位置停在原处；失败自动回退到刚看的那版。错误页「重试」也走刷新而不是普通重读 |
 
 ## 四、功能全景与覆盖度
@@ -331,3 +333,17 @@ M0 完成标志（三条都必须真跑）：
 3. **单语言**：UI 与逻辑同一语言，实体不需要两套 DTO 与手写序列化。
 4. **体积**：省掉 29.6MB 的 `legado-core.exe` 与 AAR 里的 libgojni。
 5. **代价**：规则引擎与格式解析要重写一遍（约 35k 行 Dart），且 JS 覆盖度需要实测。
+
+## 十、与原版的已知差异：统一网络栈（有意偏离）
+
+原版 Kotlin 在 `HttpHelper.kt:100-106` 提供可选的 Cronet（`org.chromium.net`，运行时下载 `libcronet.so`）替换 OkHttp 传输层，
+使常规抓取与 WebView 共享 Chromium 的 TLS / HTTP2 指纹；书源另可用 `{"webView":true}` 走 `BackstageWebView`。
+这两项在本分支的实现方式如下：
+
+| 原版能力 | 本分支实现 | 分类与理由 |
+|---|---|---|
+| `BackstageWebView` | `legado_core/lib/src/net/backstage.dart` 的 `HostBackstage.page` + App `core/webview/headless_browser_host.dart`（常驻 `HeadlessInAppWebView`） | **已对齐**：GET 原生导航、POST 同源 `fetch`，挑战完成后取 `outerHTML` 与 HttpOnly cookie 并回填内核 |
+| Cronet 替换 OkHttp | `HostBackstage.transport`：浏览器验证成功后，`ChallengeState` 标记该域名，后续请求在同源后台 WebView 内用 `fetch` 发出 | **有意偏离**：Dart `HttpClient` 无法插拔原生 Cronet 引擎；改为让已验证域名直接复用浏览器网络栈，达成同样的指纹一致性，且不引入 `libcronet.so` 下载与 ABI 维护，Android / Windows 通用 |
+
+边界：浏览器传输层为进程内内存标记（App 重启后首次请求会再触发一次验证以重新标记）；
+`java.startBrowserAwait` 保持原版语义不变。未注册后台浏览器的 CLI / 单测环境透明退回普通 HTTP。

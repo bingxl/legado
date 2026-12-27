@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:legado_core/legado_core.dart' show ImageTransform;
 
 import '../../../core/widgets/cached_reader_image.dart';
+import '../../../core/widgets/reader_image_error.dart';
 import '../pagination.dart';
 import '../reader_style.dart';
 
@@ -144,6 +145,7 @@ class ReaderPageContent extends StatelessWidget {
             sourceHeaders:
                 imageSourceHeaders?.call(block.imageUrl!) ??
                     const <String, String>{},
+            color: textStyle.color,
             width: width,
             height: block.imageHeight ?? style.fontSize * 8,
             onTapUp: onImageTapUp == null
@@ -234,13 +236,15 @@ class ReaderPageFooter extends StatelessWidget {
 /// 正文中的内联图片。
 ///
 /// 高度由分页阶段定死，这里只负责按同一高度显示；失败时给一个明确占位，
-/// 不能让一张挂掉的图片把整段正文从版面上抹掉。
+/// 不能让一张挂掉的图片把整段正文从版面上抹掉。占位可点击重试：漫画/图床
+/// 常见的是「这一张的签名过期」或瞬时 5xx，重新拉取通常就好了。
 class _InlineImage extends StatelessWidget {
   const _InlineImage({
     required this.url,
     this.localPath,
     this.transform,
     this.sourceHeaders = const <String, String>{},
+    required this.color,
     required this.width,
     required this.height,
     this.onTapUp,
@@ -251,6 +255,10 @@ class _InlineImage extends StatelessWidget {
   final String? localPath;
   final ImageTransform? transform;
   final Map<String, String> sourceHeaders;
+
+  /// 正文文字色：占位要跟随阅读主题（白底黑字 / 黑底白字）。
+  final Color? color;
+
   final double width;
   final double height;
   final ValueChanged<TapUpDetails>? onTapUp;
@@ -277,20 +285,22 @@ class _InlineImage extends StatelessWidget {
           width: width,
           height: height,
           filterQuality: FilterQuality.high,
-          errorBuilder: (context, error, stack) =>
-              _placeholder(const Icon(Icons.broken_image_outlined, size: 22)),
+          errorBuilder: (context, error, stack, retry) => _placeholder(retry),
         ),
       ),
     );
   }
 
-  Widget _placeholder(Widget icon) => SizedBox(
+  Widget _placeholder(VoidCallback? onRetry) => SizedBox(
     width: width,
     height: height,
     child: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [icon, const SizedBox(height: 4), const Text('图片加载失败')],
+      child: ReaderImageErrorTile(
+        onRetry: onRetry,
+        color: color,
+        iconSize: 22,
+        // 高度可能只有一行字那么矮，占位的两行文案不能把版面撑破。
+        height: height < 64 ? height : null,
       ),
     ),
   );

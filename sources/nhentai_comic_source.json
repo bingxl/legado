@@ -4,7 +4,7 @@
     "bookSourceUrl": "https://nhentai.net",
     "bookSourceName": "nhentai",
     "bookSourceGroup": "漫画,同人",
-    "bookSourceComment": "nhentai 官方 v2 匿名 API 图片源（bookSourceType=2）。网站本体在 Cloudflare 后，但 /api/v2 目前无挑战，图片直连 i*.nhentai.net，故无需网页登录。\n搜索 /api/v2/search?query=&sort=&page=（query 不能为空，空词用 *），支持 tag:\"x\"、artist:x、-x、pages:>20 等站内语法；详情 /api/v2/galleries/{id} 一次返回 tags 与 pages 全量图片清单，所以目录只有一章「正文」，正文规则直接把 pages 拼成 <img>。\n图片域名用 /api/v2/cdn 给出的 image_servers（失败时回退 i1..i4.nhentai.net），并在 java.put 里缓存；路径偶有双扩展名（cover.webp.webp），拼 URL 前去掉。封面/图片带 Referer https://nhentai.net/。本机直连 nhentai.net 可能超时，需代理（插件 vpnHint=true）。",
+    "bookSourceComment": "nhentai 官方 v2 匿名 API 图片源。/api/v2 无挑战；搜索 query 不能为空（空词用 *）；详情一次返回全量图片，目录只有一章；图片域名取 /api/v2/cdn 的 image_servers，需 Referer https://nhentai.net/。",
     "enabled": true,
     "enabledExplore": true,
     "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\", \"Accept\": \"application/json\", \"Referer\": \"https://nhentai.net/\"}",

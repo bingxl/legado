@@ -7,9 +7,9 @@
 ## 本地运行
 
 ```powershell
-# 依赖（本机代理连不上 pub.dev，需要镜像）
+# 依赖（国内网络下 pub.dev 常连不上，使用镜像）
 $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
-cd legado-flutter
+cd legado-flutter       # 从仓库根进入（按自己的克隆位置执行）
 flutter pub get
 
 cd app
@@ -20,8 +20,11 @@ flutter run -d windows
 数据目录默认是 App 私有目录；想用别的目录（例如和 CLI 共用一份数据）：
 
 ```powershell
-flutter run -d windows --dart-define=LEGADO_HOME=C:\data\legado
+flutter run -d windows --dart-define=LEGADO_HOME=<自定义数据目录>
 ```
+
+`<自定义数据目录>` 按当前系统填写（Windows 如 `D:\legado-data`，Linux/macOS 如 `~/legado-data`）；
+不要把某台机器的路径写进文档。
 
 ## 目录
 

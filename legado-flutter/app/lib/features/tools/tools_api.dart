@@ -55,11 +55,21 @@ class ToolsApi {
   ///
   /// [scope]：`all` 整本 / `remaining` 当前进度之后 / `missing` 只补没缓存的
   /// （阅读时的自动缓存会留下空洞，用这个补齐最省流量）。
+  ///
+  /// [refresh] 省略时按设置 `cache.downloadReadCache`（命中缓存就跳过）；
+  /// 「全部重新缓存」显式传 true，否则命中缓存的用户点了也没反应。
   static Future<void> cacheStart(
     int bookId,
     String scope, {
     List<int> indexes = const [],
-  }) => _c.call('Cache.Start', [bookId, scope, indexes]);
+    bool? refresh,
+  }) => _c.call('Cache.Start', [
+        bookId,
+        scope,
+        indexes,
+        // 省略（null）时不传第四个参数，由内核按设置决定是否先读缓存。
+        ?refresh,
+      ]);
 
   // ── 书签 ────────────────────────────────────────────────
 

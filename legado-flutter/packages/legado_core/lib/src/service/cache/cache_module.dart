@@ -6,7 +6,7 @@ import '../shelf/shelf_module.dart';
 import '../service_args.dart';
 import 'cache_service.dart';
 
-/// 缓存域模块：10 个方法。
+/// 缓存域模块：12 个方法。
 class CacheModule extends CoreModule {
   CacheService? _service;
 
@@ -38,16 +38,19 @@ class CacheModule extends CoreModule {
       'Cache.Start',
       (args) async {
         final rawIndexes = (arg(args, 2) as List?) ?? const <Object?>[];
+        final rawRefresh = arg(args, 3);
         return service
             .start(
               asInt(arg(args, 0)),
               asText(arg(args, 1)),
               [for (final index in rawIndexes) asInt(index)],
+              refresh: rawRefresh == null ? null : asBool(rawRefresh),
             )
             .toJson();
       },
-      params: const ['bookID int', 'scope string', 'indexes int[]'],
-      doc: 'scope ∈ all/remaining/missing/chapters；立即回执，后台执行',
+      params: const ['bookID int', 'scope string', 'indexes int[]', 'refresh bool?'],
+      doc: 'scope ∈ all/remaining/missing/chapters；立即回执，后台执行；'
+          'refresh 省略时按设置 cache.downloadReadCache（先读缓存）',
     );
 
     registry.method(
@@ -62,6 +65,21 @@ class CacheModule extends CoreModule {
 
     registry.method('Cache.Jobs', (args) async => service.jobs(),
         doc: '含已结束任务');
+
+    registry.method(
+      'Cache.Progress',
+      (args) async => service.progress(),
+      doc: '通知栏下载总览：active/onDownload/waiting/failed/success/done/total/text',
+    );
+
+    registry.method(
+      'Cache.CancelAll',
+      (args) async {
+        service.cancelAll();
+        return null;
+      },
+      doc: '停掉全部缓存任务与阅读预取（通知栏「取消」）',
+    );
 
     registry.method('Cache.Stats', (args) async => service.stats(),
         doc: '{books, chapters, size, running}');

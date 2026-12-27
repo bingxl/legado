@@ -23,14 +23,21 @@ $cliDir = Join-Path $flutterRoot 'packages/legado_cli'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-# 本机代理连不上 pub.dev，dart run 解析依赖时会用到 pub 镜像。
+# 国内网络环境下 pub.dev 常连不上，dart run 解析依赖时会用到 pub 镜像。
 if (-not $env:PUB_HOSTED_URL) { $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn' }
 
 $dart = Get-Command dart -ErrorAction SilentlyContinue
 if ($dart) { $dart = $dart.Source }
 else {
-    $fvm = 'C:\Users\bingx\fvm\versions\stable\bin\dart.bat'
-    if (-not (Test-Path $fvm)) { throw '找不到 dart（PATH 与 fvm 都没有）' }
+    # FVM 用户：设置 FVM_HOME 指向版本目录；未设置时回落到当前用户主目录。
+    $fvmRoot = if ($env:FVM_HOME) { $env:FVM_HOME }
+               else { Join-Path $env:USERPROFILE 'fvm/versions/stable' }
+    $fvm = if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        Join-Path $fvmRoot 'bin/dart.bat'
+    } else {
+        Join-Path $fvmRoot 'bin/dart'
+    }
+    if (-not (Test-Path $fvm)) { throw '找不到 dart：请加入 PATH，或设置 FVM_HOME 指向 FVM 版本目录' }
     $dart = $fvm
 }
 
@@ -74,10 +81,12 @@ if ($coreMethods.Count -eq 0) {
 # 另外**必须区分大小写**：设置项键叫 `reader.fontSize`，与域 `Reader` 只差大小写，
 # 不区分就会把它当成方法名报出一堆假失败。
 $domains = @()
-$docsDir = Join-Path $root 'docs'
+# 契约表在 legado-flutter/docs/，不是仓库根的 docs/。路径一律由 $flutterRoot 拼出，
+# 不依赖脚本运行时的当前目录，也不写死某台机器的绝对位置。
+$docsDir = Join-Path $flutterRoot 'docs'
 if (Test-Path $docsDir) {
     # 不硬编码中文文件名：PowerShell 传参经过不同代码页时，中文路径会解析失败（实测踩过）。
-    # 改为扫 docs 下所有 .md，取形如 `## System（2）` 的小节标题 —— 只有契约表用这个格式。
+    # 改为扫该目录下所有 .md，取形如 `## System（2）` 的小节标题 —— 只有契约表用这个格式。
     $domains = Get-ChildItem -Path $docsDir -Filter *.md |
         Select-String -Pattern '^##\s+([A-Za-z]+)\s*[（(]' -CaseSensitive |
         ForEach-Object { $_.Matches[0].Groups[1].Value } |

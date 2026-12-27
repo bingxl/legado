@@ -105,6 +105,10 @@ class ShelfService {
       ...brief(bookId, book),
       'intro': book.displayIntro,
       'origin': book.origin,
+      // 书源名：`brief` 只带 `origin` 地址，详情页「来源」行要显示名字。
+      // 本字段是**入库时的快照**，书源改名后不会自动跟着变（原版靠
+      // `refreshBook` 顺手同步）；详情页另外用 `Source.FindByUrl` 取实时名。
+      'originName': book.originName,
       'bookUrl': book.bookUrl,
     };
   }

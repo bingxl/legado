@@ -12,7 +12,9 @@ import '../../core/widgets/copy_links.dart';
 import '../reader/widgets/chapter_row.dart';
 import '../reader/widgets/toc_sheet_scaffold.dart';
 import '../shelf/shelf_api.dart';
+import '../source/source_api.dart';
 import 'book_edit_dialogs.dart';
+import 'book_source_row.dart';
 import 'chapter_preview.dart';
 
 /// 书籍详情页（对应原版 `ui/book/info/BookInfoActivity`）。
@@ -51,6 +53,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
   Set<int>? _cachedChapterIndexes;
   int? _currentChapterIndex;
 
+  /// 「来源」行用的实时书源（按 `book.origin` 反查）。null 表示书源已被删除、
+  /// 本地书（没有 `://` 地址）或还没查完；[_sourceResolved] 区分后两种情况。
+  Map<String, dynamic>? _source;
+  bool _sourceResolved = false;
+
   bool _loading = true;
   bool _adding = false;
   bool _refreshing = false;
@@ -86,6 +93,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
         });
         return;
       }
+      // 「来源」行与目录并行加载：反查书源只查一行表，不阻塞正文出现。
+      unawaited(_loadSource(detail));
       List<Map<String, dynamic>> chapters;
       try {
         chapters = await client.callList(Api.readerGetChapters, [
@@ -254,6 +263,56 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
   }
 
+  /// 反查「来源」用的实时书源。
+  ///
+  /// 原版靠 `refreshBook` 顺手把 `originName` 同步成新名字，详情页只读快照；
+  /// 这里改成直接读实时值 —— 书源改名后打开详情就能看到新名字，书源被删除时
+  /// 也能给出准确提示（原版是点击时才 toast「No source」）。
+  Future<void> _loadSource(Map<String, dynamic> detail) async {
+    final origin = '${detail['origin'] ?? ''}';
+    if (!origin.contains('://')) {
+      // 本地书的 origin 是 `loc_book`，没有可跳转的书源。
+      if (!mounted) return;
+      setState(() {
+        _source = null;
+        _sourceResolved = true;
+      });
+      return;
+    }
+    Map<String, dynamic>? source;
+    try {
+      source = await SourceApi.findByUrl(origin);
+    } on LegadoError {
+      // 反查失败只影响「能不能跳」；来源名仍可用入库快照兜底。
+      source = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _source = source;
+      _sourceResolved = true;
+    });
+  }
+
+  /// 跳书源编辑页（原版 `editSourceResult.launch { putExtra("sourceUrl", …) }`）。
+  ///
+  /// 我们的书源编辑页认整数 `sourceId`，所以先用 `origin` 反查出 id。
+  /// 返回后只重刷「来源」行：用户可能在那边改了名字或把书源删了。
+  Future<void> _openSource() async {
+    final sourceId = (_source?['id'] as num?)?.toInt() ?? 0;
+    if (sourceId <= 0) {
+      _toast('未找到对应书源，可能已被删除');
+      return;
+    }
+    await Navigator.pushNamed(
+      context,
+      RouteNames.sourceEdit,
+      arguments: {'sourceId': sourceId},
+    );
+    final detail = _detail;
+    if (!mounted || detail == null) return;
+    await _loadSource(detail);
+  }
+
   /// 换源：全源搜索同名书 → 选中 → core 重建目录并迁移进度。
   ///
   /// 换源后 `bookUrl` 变了，书的 rowid 也会变（实现是删旧插新），
@@ -261,6 +320,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
   Future<void> _changeSource() async {
     final detail = _detail;
     if (detail == null) return;
+    // core 的 `Source.ChangeSource` 明确拒绝本地书，别让用户点了才失败。
+    if (!'${detail['origin'] ?? ''}'.contains('://')) {
+      _toast('本地书不支持换源');
+      return;
+    }
     final picked = await showChangeSourceDialog(context, detail);
     if (picked == null) return;
     final bookUrl = '${picked['bookUrl'] ?? ''}';
@@ -268,11 +332,26 @@ class _BookDetailPageState extends State<BookDetailPage> {
       _toast('该搜索结果没有书籍地址');
       return;
     }
+    // 搜索结果只带 `origin`（书源地址），而 `Source.ChangeSource` 只认整数
+    // sourceId —— 传 0 会被 core 判成「书源不存在: 0」，这也是换源此前一直失败的原因。
+    int sourceId;
+    try {
+      sourceId = await SourceApi.findIdByUrl('${picked['origin'] ?? ''}') ?? 0;
+    } on LegadoError catch (e) {
+      if (!mounted) return;
+      _toast('换源失败：${e.message}');
+      return;
+    }
+    if (sourceId <= 0) {
+      _toast('未找到对应书源，可能已被删除');
+      return;
+    }
+    if (!mounted) return;
     _toast('正在换源…');
     try {
       final result = await ShelfApi.changeSource(
         bookId: widget.bookId,
-        sourceId: 0,
+        sourceId: sourceId,
         bookUrl: bookUrl,
       );
       if (!mounted) return;
@@ -402,7 +481,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             children: [
               _header(detail),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+              _sourceRow(detail),
+              const SizedBox(height: 14),
               _actions(detail),
               const SizedBox(height: 24),
               _intro(detail),
@@ -467,6 +548,33 @@ class _BookDetailPageState extends State<BookDetailPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 「来源」行：实时书源名优先 → 入库快照 `originName` → 书源地址兜底。
+  ///
+  /// 本地书显示「本地书籍」：原版这里显示的是 `originName`（其实是导入文件名，
+  /// 和书名重复），对用户没有信息量，也没有可跳转的书源。
+  Widget _sourceRow(Map<String, dynamic> detail) {
+    final origin = '${detail['origin'] ?? ''}';
+    if (!origin.contains('://')) {
+      return const BookSourceRow(label: '本地书籍');
+    }
+    final stored = '${detail['originName'] ?? ''}'.trim();
+    final live = '${_source?['name'] ?? ''}'.trim();
+    final label = resolveSourceLabel(
+      url: origin,
+      liveName: live,
+      storedName: stored,
+    );
+    final missing = _sourceResolved && _source == null;
+    final sourceId = (_source?['id'] as num?)?.toInt() ?? 0;
+    return BookSourceRow(
+      label: label,
+      hint: missing ? '书源已删除' : null,
+      // id 还没查回来（或查不到）时不显示可点的箭头，点了也没有去处。
+      onOpenSource: sourceId > 0 ? _openSource : null,
+      onChangeSource: _changeSource,
     );
   }
 

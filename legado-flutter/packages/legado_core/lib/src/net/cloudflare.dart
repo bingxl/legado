@@ -315,7 +315,38 @@ class CloudflareChallengeException implements Exception {
 /// 验证通过后必须把 UA 换成浏览器的：`cf_clearance` 与 UA 绑定。
 class ChallengeState {
   final Map<String, String> _uaOverrides = {};
+  final Set<String> _browserTransportHosts = {};
   final Map<String, Future<void>> _locks = {};
+
+  /// 已由浏览器传输层验证过的域名。
+  ///
+  /// 这些域名上的后续请求（含目录、正文、图片、书源 JS 里的 java.get/post）
+  /// 必须继续走同一浏览器网络栈：一旦回到 Dart HttpClient，`cf_clearance`
+  /// 绑定的 TLS/HTTP2 指纹就不匹配，每次点击都会重新弹出验证页。
+  Set<String> get browserTransportHosts =>
+      Set<String>.unmodifiable(_browserTransportHosts);
+
+  /// 是否与已验证域名同域或为其子域（与 [userAgentFor] 同样的父域回退逻辑）。
+  bool usesBrowserTransport(String host) {
+    final key = host.toLowerCase();
+    if (_browserTransportHosts.contains(key)) return true;
+    var rest = key;
+    var idx = rest.indexOf('.');
+    while (idx > 0 && idx < rest.length - 1) {
+      rest = rest.substring(idx + 1);
+      if (_browserTransportHosts.contains(rest)) return true;
+      idx = rest.indexOf('.');
+    }
+    return false;
+  }
+
+  void markBrowserTransport(String host) {
+    final key = host.toLowerCase();
+    if (key.isNotEmpty) _browserTransportHosts.add(key);
+  }
+
+  void unmarkBrowserTransport(String host) =>
+      _browserTransportHosts.remove(host.toLowerCase());
 
   Map<String, String> get userAgentOverrides =>
       Map<String, String>.unmodifiable(_uaOverrides);
@@ -347,7 +378,10 @@ class ChallengeState {
     }
   }
 
-  void clear() => _uaOverrides.clear();
+  void clear() {
+    _uaOverrides.clear();
+    _browserTransportHosts.clear();
+  }
 
   /// 同一 host 的验证串行执行。
   ///
@@ -427,5 +461,8 @@ class CloudflareGuard {
     if (ua != null && ua.isNotEmpty) {
       state.setUserAgent(request.host, ua);
     }
+    // 验证成功后该域名进入「浏览器传输层」：后续请求与凭证签发端保持同栈，
+    // 由 LegadoHttpClient._perform 优先走 HostBackstage.transport。
+    state.markBrowserTransport(request.host);
   }
 }

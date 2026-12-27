@@ -33,6 +33,7 @@ legado-flutter/
   - `docs/flutter-全量迁移规划.md` —— 迁移计划与实现状态
   - `legado-flutter/docs/书源字段表.md` —— 书源字段完整契约
   - `legado-flutter/docs/方法契约表.md` —— 内核 RPC 方法契约
+  - `docs/书源笔记/` —— 各书源的站点结构、接口与已知坑（`bookSourceComment` 的详细版）
 
 ---
 
@@ -51,9 +52,9 @@ legado-flutter/
 由于原版代码不在本分支，需要对照语义时用 git worktree 拉取查阅，不要把原版代码合回本分支：
 
 ```bash
-git worktree add ../legado-original upstream-original   # 原版 Android / 规则引擎 / Gradle
-git worktree add ../legado-master master                # 仅当需要看 Kotlin cli/ 时
-# 用完移除：git worktree remove ../legado-original
+# 先检测，已存在直接复用；用完不要销毁，常驻以便跨会话查阅
+test -d ../legado-original || git worktree add ../legado-original upstream-original   # 原版 Android / 规则引擎 / Gradle
+test -d ../legado-master || git worktree add ../legado-master master                 # 仅当需要看 Kotlin cli/ 时
 ```
 
 书源 JSON 与原版 100% 兼容：原版导出的 `bookSource.json` 可原样导入使用。

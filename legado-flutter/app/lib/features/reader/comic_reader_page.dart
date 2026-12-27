@@ -130,7 +130,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     }
   }
 
-  Future<Map<String, dynamic>> _page(int index) {
+  /// [reload] 为 true 时丢掉这一页的解压结果重新解（看图页的「点击重试」）。
+  Future<Map<String, dynamic>> _page(int index, {bool reload = false}) {
+    if (reload) _cache.remove(index);
     return _cache.putIfAbsent(index, () async {
       final data = await LegadoClient.instance.call(Api.readerGetLocalPage, [
         widget.bookId,
@@ -150,20 +152,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
         count: _pageCount,
         initialIndex: index,
         title: widget.bookName ?? '漫画',
-        imageBuilder: (ctx, i) => FutureBuilder<Map<String, dynamic>>(
-          future: _page(i),
-          builder: (context, snapshot) {
-            final path = '${snapshot.data?['path'] ?? ''}';
-            if (snapshot.connectionState != ConnectionState.done || path.isEmpty) {
-              return const Center(child: CircularProgressIndicator(color: Colors.white70));
-            }
-            return Image.file(
-              File(path),
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => viewerImageErrorPlaceholder,
-            );
-          },
+        imageBuilder: (ctx, i) => _ViewerLocalPage(
+          load: ({bool reload = false}) => _page(i, reload: reload),
         ),
       ),
     );
@@ -450,6 +440,51 @@ class _ComicPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 看图页里的一页本地漫画。
+///
+/// 单独抽成 StatefulWidget 是为了让「点击重试」有地方落脚：重试要丢掉这一页
+/// 已缓存（可能已失败）的解压 Future 再解一次，而看图页只是被动接收 builder
+/// 的产物，自己没有重建这一页的能力。
+class _ViewerLocalPage extends StatefulWidget {
+  const _ViewerLocalPage({required this.load});
+
+  final Future<Map<String, dynamic>> Function({bool reload}) load;
+
+  @override
+  State<_ViewerLocalPage> createState() => _ViewerLocalPageState();
+}
+
+class _ViewerLocalPageState extends State<_ViewerLocalPage> {
+  late Future<Map<String, dynamic>> _future = widget.load();
+
+  void _retry() => setState(() => _future = widget.load(reload: true));
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _future,
+      builder: (context, snapshot) {
+        final path = '${snapshot.data?['path'] ?? ''}';
+        if (snapshot.connectionState != ConnectionState.done || path.isEmpty) {
+          if (snapshot.hasError) {
+            return ViewerImageErrorPlaceholder(onRetry: _retry, message: '页面解压失败');
+          }
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white70),
+          );
+        }
+        return Image.file(
+          File(path),
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) =>
+              ViewerImageErrorPlaceholder(onRetry: _retry),
+        );
+      },
     );
   }
 }

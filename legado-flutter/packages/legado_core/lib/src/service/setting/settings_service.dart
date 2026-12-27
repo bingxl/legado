@@ -42,6 +42,21 @@ class SettingsService {
   /// 未落库时的基底值。
   final Map<String, String> _defaults;
 
+  /// 设置变化监听。供内核域（如 MCP 服务）在设置落库后即时生效，
+  /// 不依赖 UI —— CLI 里改 `mcp.enabled` 同样能启停服务。
+  final List<void Function(Map<String, String> values, Set<String> changedKeys)>
+      _listeners = <void Function(Map<String, String>, Set<String>)>[];
+
+  void addListener(
+    void Function(Map<String, String> values, Set<String> changedKeys) listener,
+  ) =>
+      _listeners.add(listener);
+
+  void removeListener(
+    void Function(Map<String, String> values, Set<String> changedKeys) listener,
+  ) =>
+      _listeners.remove(listener);
+
   /// `Settings.Schema`：驱动 UI 渲染的完整声明。
   Map<String, Object?> schemaJson() => _schema.toJson();
 
@@ -94,6 +109,7 @@ class SettingsService {
     }
     if (normalized.isNotEmpty) {
       await _storage.putAll(normalized);
+      _notify(normalized.keys.toSet());
     }
     return values();
   }
@@ -112,8 +128,17 @@ class SettingsService {
     }
     if (targets.isNotEmpty) {
       await _storage.removeAll(targets);
+      _notify(targets.toSet());
     }
     return values();
+  }
+
+  void _notify(Set<String> changedKeys) {
+    if (_listeners.isEmpty) return;
+    final snapshot = values();
+    for (final listener in List.of(_listeners)) {
+      listener(snapshot, changedKeys);
+    }
   }
 
   /// `Settings.Reader`：强类型阅读配置。解析失败静默退回默认值，永不抛错。

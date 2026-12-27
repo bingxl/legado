@@ -80,7 +80,7 @@
 
 ```powershell
 $env:PUB_HOSTED_URL = "https://pub.flutter-io.cn"
-cd C:\Users\bingx\work\code\legado\legado-flutter
+cd legado-flutter    # 从仓库根进入 pub workspace（按自己的克隆位置执行）
 dart test packages/legado_core/test/store
 ```
 

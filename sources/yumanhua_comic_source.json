@@ -4,7 +4,7 @@
     "bookSourceUrl": "http://yumanhua.com",
     "bookSourceName": "漫画客",
     "bookSourceGroup": "漫画",
-    "bookSourceComment": "yumanhua.com 漫画源（图片型）。搜索 POST /s 表单 k=关键字；发现 POST /data/sort；目录页仅 20 章，需 POST /morechapter 取全量后合并倒序；正文图片由页面内联 packer 脚本的长 base64 密文经 base64+XOR+base64 解密得到（变量名每次改版可能变，规则按 var 前缀与长 base64 串特征匹配，不写死），key 按 readerContainer 的 data-id 取，失败时自动遍历全部 key 并回退到页面 <img>。【重要】bookUrlPattern 必须排除 /s、/sort、/data、/static、/morechapter、/search 这些固定路径，书籍 ID 为 7 位字母数字；若把 /s 也匹配进去，搜索响应会被当成详情页解析导致搜索全空。【搜索编码】已写死 Content-Type 并手动 java.encodeURI，若删掉该头需把 body 改回 k={{key}}，否则双重编码。【桌面端实测 2026-11-10】JVM CLI 与 Go 引擎调试通过：搜索/详情/314 章目录/正文（4、13、90 张签名图片直链）均正常；站点 HTTPS 证书已过期必须用 http；图片直链 x-expires 约 4-7 天，章节需实时解析，不要长期缓存。",
+    "bookSourceComment": "yumanhua.com 图片漫画源。搜索 POST /s，发现 POST /data/sort；目录需 POST /morechapter 补全并倒序；正文图由内联 packer 脚本 base64+XOR 解密；bookUrlPattern 必须排除 /s、/sort、/data 等固定路径（ID 为 7 位字母数字）；证书过期只能用 http。",
     "enabled": true,
     "enabledExplore": true,
     "bookUrlPattern": "^https?://(www\\.)?yumanhua\\.com/(?!s/?$|sort/?$|data/?$|static/?$|morechapter/?$|search/?$)[A-Za-z0-9]{5,}/?$",

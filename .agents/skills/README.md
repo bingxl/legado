@@ -24,6 +24,13 @@
 | 改阅读器交互 | `legado-reader-dev` → `legado-build-verify` |
 | 只是要出个包 | `legado-build-verify` |
 
+## 全局红线
+
+**编写 / 调试 / 测试书源时禁止修改项目代码**（`legado_core`、`legado-flutter/app`、`scripts/`、`docs/`），
+只允许改 `sources/*.json` 与 `tmp/` 里的探针。确认根因是内核/应用 bug 或缺少通用能力时，
+**先提交"代码更改计划"（根因证据 / 影响面 / 拟改文件与语义 / 回归测试点）并等用户确认**，
+未确认前不得动手。细则见 `legado-source-authoring` §0 与 `AGENTS.md` Skills 一节。
+
 ## 与其他文档的分工
 
 skill **不重复**已有文档，只指路：

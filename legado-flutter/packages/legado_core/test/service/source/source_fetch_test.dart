@@ -1665,6 +1665,49 @@ cache.put('run_counter', n);
     final c = await callList('Source.Search', [srcC, '关键词', 1]);
     expect(c, isNotEmpty);
   });
+
+  test('webView:true 走后台浏览器，并把该域名切入统一浏览器传输层', () async {
+    final seenPage = <BackstageRequest>[];
+    final seenTransport = <BackstageTransportRequest>[];
+    HostBackstage.registerPage((request) async {
+      seenPage.add(request);
+      return BackstageResult(
+        html: '<div id="content">后台渲染正文</div>',
+        cookie: 'cf_clearance=bg',
+        userAgent: 'UA-BROWSER',
+        finalUrl: request.uri,
+      );
+    });
+    HostBackstage.registerTransport((request) async {
+      seenTransport.add(request);
+      return BackstageHttpResponse(
+        statusCode: 200,
+        headers: const {'content-type': ['text/html']},
+        bodyBytes: utf8.encode('<div id="content">统一传输层正文</div>'),
+        finalUri: request.uri,
+      );
+    });
+    addTearDown(() => HostBackstage.dispose());
+
+    await addContentSource('', contentRule: '#content@html');
+    var source = fetchModule.service.sourceByUrl(base)!;
+    final rendered = await fetchModule.service.fetchContent(
+      source,
+      '$base/book/1',
+      '$base/ch/1,{"webView":true}',
+    );
+    expect(rendered.html, contains('后台渲染正文'));
+    expect(seenPage.single.uri.path, '/ch/1');
+
+    // 同一书源下一次是普通请求：已验证域名仍继续走浏览器传输层，不回 Dart HttpClient。
+    final transported = await fetchModule.service.fetchContent(
+      source,
+      '$base/book/1',
+      '$base/ch/1',
+    );
+    expect(transported.html, contains('统一传输层正文'));
+    expect(seenTransport.single.uri.path, '/ch/1');
+  });
 }
 
 /// 定位 `test/fixtures/<name>`。

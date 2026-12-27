@@ -20,6 +20,7 @@ import 'cookie_store.dart';
 import 'http_client.dart';
 import 'rate_limiter.dart';
 
+export 'backstage.dart';
 export 'charset.dart';
 export 'cloudflare.dart';
 export 'cookie_store.dart'

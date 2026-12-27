@@ -44,8 +44,21 @@ class CacheService {
   final Map<int, CancelToken> _imageCancel = <int, CancelToken>{};
   bool _closed = false;
 
+  /// 单章失败重试次数与间隔（原版 `CacheBook`：`errorDownloadMap < 3` + 1 秒）。
+  static const int _cacheRetries = 3;
+  static const Duration _cacheRetryDelay = Duration(seconds: 1);
+
   /// 启动缓存任务，立即回执，后台异步执行。
-  CacheJob start(int bookId, String scope, List<int> indexes) {
+  ///
+  /// [refresh] 为空时按设置 `cache.downloadReadCache` 决定：开（默认）＝先读
+  /// 缓存，命中有效缓存就跳过抓正文、只补缺图；关＝一律重抓。显式 `true`
+  /// 给「全部重新缓存」用，不看设置。
+  CacheJob start(
+    int bookId,
+    String scope,
+    List<int> indexes, {
+    bool? refresh,
+  }) {
     if (bookId <= 0) {
       throw const LegadoException(ErrorCode.invalid, '缺少书籍 ID');
     }
@@ -81,8 +94,10 @@ class CacheService {
     );
     _jobs[bookId] = job;
     _cancelled.remove(bookId);
-    // 故意不 await：契约要求 Start 立即返回，进度靠 Jobs/事件观察。
-    unawaited(_run(book, chapters, job, targets));
+    // 故意不 await：契约要求 Start 立即返回，进度靠 Jobs/Progress 观察。
+    unawaited(
+      _run(book, chapters, job, targets, forceRefresh: refresh ?? false),
+    );
     return job;
   }
 
@@ -90,8 +105,12 @@ class CacheService {
     Book book,
     List<BookChapter> chapters,
     CacheJob job,
-    List<int> targets,
-  ) async {
+    List<int> targets, {
+    required bool forceRefresh,
+  }) async {
+    // 先读缓存：对齐原版 `CacheBookModel.download` 里 `BookHelp.hasContent`
+    // 的分支 —— 已缓存的章不再联网，只把缺的图片补齐。
+    final readCacheFirst = !forceRefresh && _reader.downloadReadCache;
     final byIndex = {for (final chapter in chapters) chapter.index: chapter};
     var succeeded = 0;
     for (final index in targets) {
@@ -100,14 +119,10 @@ class CacheService {
       if (chapter == null) continue;
       job.message = chapter.title;
       try {
-        // refresh：手动缓存要拿「当前」正文，不能被上一次自动缓存的旧内容骗过去
-        // （站点改错字/换图后，用户点「重新缓存」就是想刷新）。
-        // downloadImages=false：图片由本任务自己 await 并计入进度，避免两边重复下。
-        final content = await _reader.getContent(
+        final content = await _fetchContent(
           job.bookId,
           index,
-          refresh: true,
-          downloadImages: false,
+          readCacheFirst: readCacheFirst,
         );
         final html = '${content['html'] ?? ''}';
         // 与阅读器自动缓存同一套守卫：付费/VIP 章书源本就不给正文，
@@ -123,7 +138,13 @@ class CacheService {
             ? [for (final url in rawImages) '$url']
             : <String>[];
         final imageJson = jsonEncode(imageUrls);
-        var size = utf8.encode(html).length + utf8.encode(imageJson).length;
+        // 命中缓存时正文与旧图早就在库里：从原来那一行的 size 起算，只把这次
+        // 新下的图加进去，否则「缓存全书」会把已缓存的图片字节统计洗掉。
+        final existing =
+            content['fromCache'] == true ? _daos.chapterCache.get(book.bookUrl, index) : null;
+        var size = existing != null
+            ? existing.size
+            : utf8.encode(html).length + utf8.encode(imageJson).length;
 
         // 原版 CacheBook 缓存图片章时会把每张图下载到磁盘（正文缓存不等于
         // 图片缓存），否则断网只能看到一堆失效的地址。单张失败不影响整章，
@@ -175,6 +196,38 @@ class CacheService {
       job.message = '';
     }
     job.finishedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  }
+
+  /// 抓一章正文；失败按原版重试（`errorDownloadMap < 3` + 1 秒）。
+  ///
+  /// [readCacheFirst] 为 true 时走 `getContent(refresh: false)`：命中有效缓存
+  /// 就直接用缓存（返回带 `fromCache`），不再联网，只补缺图。
+  Future<Map<String, Object?>> _fetchContent(
+    int bookId,
+    int index, {
+    required bool readCacheFirst,
+  }) async {
+    var attempt = 0;
+    while (true) {
+      try {
+        // downloadImages=false：图片由本任务自己 await 并计入进度，避免两边重复下。
+        return await _reader.getContent(
+          bookId,
+          index,
+          refresh: !readCacheFirst,
+          downloadImages: false,
+        );
+      } on Object {
+        attempt++;
+        // 取消/关闭后不再重试，否则用户点了取消还要多等两轮。
+        if (attempt >= _cacheRetries ||
+            _cancelled.contains(bookId) ||
+            _closed) {
+          rethrow;
+        }
+        await Future<void>.delayed(_cacheRetryDelay);
+      }
+    }
   }
 
   List<int> _pickTargets(
@@ -245,6 +298,51 @@ class CacheService {
     final all = _jobs.values.toList()
       ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
     return [for (final job in all) job.toJson()];
+  }
+
+  /// 通知栏用的下载总览（对齐原版 `CacheBook.downloadSummary`）。
+  ///
+  /// 把两类下载合到一起：手动缓存任务（`CacheJob`）与阅读时的后台预取
+  /// （`ReaderService.prefetch*`）。四项计数与原版同口径，阅读页与缓存页
+  /// 都只读这一个快照，不在 UI 侧各算一套。
+  Map<String, Object?> progress() {
+    var onDownload = 0;
+    var waiting = 0;
+    var failed = 0;
+    var success = 0;
+    for (final job in _jobs.values) {
+      if (!job.isRunning) continue;
+      // 单个任务内部串行，任何时刻只有一章在下载 —— 它不算「等待中」。
+      onDownload += 1;
+      success += job.done;
+      failed += job.failed;
+      final rest = job.total - job.done - job.failed - 1;
+      if (rest > 0) waiting += rest;
+    }
+    onDownload += _reader.prefetchOnDownload;
+    waiting += _reader.prefetchWaiting;
+    success += _reader.prefetchDone;
+    failed += _reader.prefetchFailed;
+
+    final active = onDownload > 0 || waiting > 0;
+    return <String, Object?>{
+      'active': active,
+      'onDownload': onDownload,
+      'waiting': waiting,
+      'failed': failed,
+      'success': success,
+      'done': success + failed,
+      'total': success + failed + waiting + onDownload,
+      'text': '正在下载:$onDownload|等待中:$waiting|失败:$failed|成功:$success',
+    };
+  }
+
+  /// 停掉所有下载（通知栏「取消」）：缓存任务与阅读预取一起停。
+  void cancelAll() {
+    for (final id in _jobs.keys.toList()) {
+      cancel(id);
+    }
+    _reader.cancelPrefetch();
   }
 
   Map<String, Object?> stats() {

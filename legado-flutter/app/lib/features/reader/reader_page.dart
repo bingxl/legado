@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:legado_core/legado_core.dart' show ImageTransform;
-
 import '../../core/bridge/legado_client.dart';
+import '../../core/notifications/download_watcher.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/cached_reader_image.dart';
 import '../tools/tools_api.dart';
@@ -13,12 +12,11 @@ import 'read_aloud_manager.dart';
 import 'reader_controller.dart';
 import 'reader_prefs.dart';
 import 'reader_style.dart';
-import 'tap_zone.dart';
 import 'widgets/cache_range_dialog.dart';
 import 'widgets/chapter_sheet.dart';
 import 'widgets/error_retry_view.dart';
 import 'widgets/image_viewer_page.dart';
-import 'widgets/overscroll_accumulator.dart';
+import 'widgets/manga_view.dart';
 import 'widgets/reader_menu.dart';
 import 'widgets/reader_pager.dart';
 import 'widgets/reader_scroll_view.dart';
@@ -75,7 +73,7 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   final GlobalKey<ReaderPagerState> _pagerKey = GlobalKey<ReaderPagerState>();
   final GlobalKey<ReaderScrollViewState> _scrollKey =
       GlobalKey<ReaderScrollViewState>();
-  final GlobalKey<_MangaViewState> _mangaKey = GlobalKey<_MangaViewState>();
+  final GlobalKey<MangaViewState> _mangaKey = GlobalKey<MangaViewState>();
   final FocusNode _focus = FocusNode(debugLabel: 'reader');
 
   late final ReaderController _controller;
@@ -113,10 +111,13 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       // 只是切章；不新建实例，否则同一本书会同时有两条进度在写。
       _controller.openChapter(widget.initialChapter);
     }
+    // 阅读期间内核会预取后续章节：把进度推到通知栏（原版 CacheBookService 的提示）。
+    DownloadWatcher.instance.attach();
   }
 
   @override
   void dispose() {
+    DownloadWatcher.instance.detach();
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
     // 会话仍在时把控制器交给朗读管理器，由它在后台继续翻页；
@@ -543,7 +544,42 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
             sourceHeaders: _controller.imageHeadersOf(url),
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
-            errorBuilder: (_, _, _) => viewerImageErrorPlaceholder,
+            errorBuilder: (context, error, stack, retry) =>
+                ViewerImageErrorPlaceholder(onRetry: retry),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 双击网络漫画图片 → 全屏看图。
+  ///
+  /// 连续流里视口可能跨着两章，这里按图片自己的章节快照取图源，不再读
+  /// controller 的「当前章」列表（否则接缝附近双击会打开错章）。
+  void _openMangaImageViewer(MangaChapterData chapter, int imageIndex) {
+    if (imageIndex < 0 || imageIndex >= chapter.images.length) return;
+    final url = chapter.images[imageIndex];
+    final sources = resolveViewerSources(chapter.images, url);
+    if (sources == null) return;
+    unawaited(
+      ImageViewerPage.open(
+        context,
+        count: sources.urls.length,
+        initialIndex: imageIndex,
+        title: chapter.title.isNotEmpty
+            ? chapter.title
+            : _controller.chapterTitle,
+        imageBuilder: (ctx, i) {
+          final target = sources.urls[i];
+          return CachedReaderImage(
+            url: target,
+            localPath: chapter.pathOf(target),
+            transform: chapter.planOf(target),
+            sourceHeaders: chapter.imageHeaders,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+            errorBuilder: (context, error, stack, retry) =>
+                ViewerImageErrorPlaceholder(onRetry: retry),
           );
         },
       ),
@@ -555,6 +591,10 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
   /// 三个不显示的场景都有理由：菜单展开时底部已有进度条（会把角标压在面板下）、
   /// 正文加载中与错误态没有页码可报。用 `AnimatedOpacity` 而不是 `if` 切换，
   /// 是为了菜单开合、换章加载时角标淡入淡出，不会一帧里突然出现/消失。
+  ///
+  /// 读数的刷新走 [ReaderController.positionTick] 而不是本页的 `setState`：
+  /// 滚动/滑图时 controller 刻意不广播（否则整个阅读页重建会掉帧），只静默改页码，
+  /// 所以这里必须单独订阅那条轻量信号，否则「页码与整书百分比要等点开菜单才变」。
   Widget _progressBadge(ReaderBackground background) {
     final controller = _controller;
     final isManga = controller.isManga;
@@ -565,18 +605,23 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       opacity: visible ? 1 : 0,
       duration: const Duration(milliseconds: 120),
       curve: Curves.easeOut,
-      child: ReadingProgressBadge(
-        itemIndex: isManga ? controller.imageIndex : controller.pageIndex,
-        itemCount: count,
-        bookPercent: controller.bookReadPercent,
-        foreground: background.textColor,
-        // 漫画页是整屏图片，浅色 chip 会糊在图上；文字页用主题低调色。
-        chipColor: isManga ? const Color(0x73000000) : null,
-        showItemCount: controller.style.showPageNumber,
-        margin: EdgeInsets.only(
-          right: controller.style.pagePadding.right,
-          bottom: controller.style.pagePadding.bottom,
-        ),
+      child: ValueListenableBuilder<int>(
+        valueListenable: controller.positionTick,
+        builder: (context, _, _) {
+          return ReadingProgressBadge(
+            itemIndex: isManga ? controller.imageIndex : controller.pageIndex,
+            itemCount: isManga ? controller.imageCount : controller.pageCount,
+            bookPercent: controller.bookReadPercent,
+            foreground: background.textColor,
+            // 漫画页是整屏图片，浅色 chip 会糊在图上；文字页用主题低调色。
+            chipColor: isManga ? const Color(0x73000000) : null,
+            showItemCount: controller.style.showPageNumber,
+            margin: EdgeInsets.only(
+              right: controller.style.pagePadding.right,
+              bottom: controller.style.pagePadding.bottom,
+            ),
+          );
+        },
       ),
     );
   }
@@ -591,15 +636,14 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       return _errorView(background);
     }
     if (_controller.isManga) {
-      return _MangaView(
+      return MangaView(
         key: _mangaKey,
         controller: _controller,
         menuVisible: _menu,
         onTapCenter: _toggleMenu,
         onBoundary: _showBoundaryHint,
         textColor: background.textColor,
-        onImageDoubleTap: (index) =>
-            _openImageViewer(_controller.images, _controller.images[index]),
+        onImageDoubleTap: _openMangaImageViewer,
       );
     }
     if (_controller.pages.isEmpty) {
@@ -669,456 +713,6 @@ class _ReaderPageState extends State<ReaderPage> with WidgetsBindingObserver {
       child: Text(
         text,
         style: TextStyle(color: background.textColor.withValues(alpha: 0.7)),
-      ),
-    );
-  }
-}
-
-/// 漫画章：按顺序铺开图片。
-///
-/// 漫画的「正文」本质是图片直链列表（core 的 `Reader.GetContent.images`），
-/// 没有分页数据，因此这里用 ListView 而不是分页器；单击任意位置仍然呼出菜单，
-/// 与文字章的交互一致。
-///
-/// 滚到本章最后一张图后继续上滑 → 自动进入下一章（原版
-/// `ReadBook.moveToNextChapter` 的行为）。不然看漫画只能先呼出菜单再点「下一章」，
-/// 一章一章翻下来非常累。
-class _MangaView extends StatefulWidget {
-  const _MangaView({
-    super.key,
-    required this.controller,
-    required this.menuVisible,
-    required this.onTapCenter,
-    required this.onBoundary,
-    required this.textColor,
-    this.onImageDoubleTap,
-  });
-
-  final ReaderController controller;
-
-  /// 菜单是否可见。滚动时只有菜单开着才需要通知进度条刷新，
-  /// 关着还 notify 会退化成「每滚过一页整页重建一次」。
-  final bool menuVisible;
-
-  final VoidCallback onTapCenter;
-  final ValueChanged<int>? onBoundary;
-  final Color textColor;
-  final ValueChanged<int>? onImageDoubleTap;
-
-  @override
-  State<_MangaView> createState() => _MangaViewState();
-}
-
-class _MangaViewState extends State<_MangaView> {
-  final ScrollController _scroll = ScrollController();
-
-  /// 每张图的 key：拖进度条时先按比例滚到大致位置，再精确定位到目标图。
-  /// 用 map 而不是 list，换章后图片数变化不会留下过期 key。
-  final Map<int, GlobalKey> _imageKeys = <int, GlobalKey>{};
-
-  /// 点击判定（见 [ReaderTapTracker]）：上滑后惯性滚动中轻触屏幕只是让它停下，
-  /// 不该弹菜单——这与文字章、原版 `ReadView.abortAnim()` 的语义一致。
-  final ReaderTapTracker _tap = ReaderTapTracker();
-
-  /// 正文刚刚还在滚动（见 [ReaderScrollViewState._gliding] 的说明）。
-  bool _gliding = false;
-  Timer? _glideTimer;
-
-  void _markGliding() {
-    _gliding = true;
-    _glideTimer?.cancel();
-    _glideTimer = Timer(const Duration(milliseconds: 150), () {
-      if (mounted) _gliding = false;
-    });
-  }
-
-  /// 上一次看到的章号。必须在 [initState] 里取初值：用 `late ... =` 惰性求值
-  /// 会在「第一次被读到」时才算，而第一次读往往就是换章后的那次通知，
-  /// 拿到的已是新值，换章永远判不出来。
-  int _chapter = 0;
-  final OverscrollAccumulator _overscroll = OverscrollAccumulator();
-  bool _swapping = false;
-
-  /// 正在按 core 记录的章内位置恢复滚动。
-  ///
-  /// 恢复期间 `_syncImageIndex` 必须停手：ListView 初建在 offset 0，
-  /// 第一条滚动通知会把章内位置改写成 0，漫画就永远从第一张开始了。
-  bool _restoring = false;
-
-  GlobalKey _keyOf(int index) =>
-      _imageKeys.putIfAbsent(index, () => GlobalKey());
-
-  /// 键盘上下键：按像素平滑滚动正文（步长由 `ReaderStyle.keyScrollStep` 给）。
-  ///
-  /// 小步滚动不跨章，只有「已经在章末/章首还继续按」才衔接下一章——
-  /// 否则按住方向键一路滚到章末会莫名其妙换章。
-  Future<void> scrollByStep(double dy) async {
-    if (!_scroll.hasClients || dy == 0) return;
-    final max = _scroll.position.maxScrollExtent;
-    final atBoundary = dy > 0 ? _scroll.offset >= max - 1 : _scroll.offset <= 1;
-    if (atBoundary) {
-      _crossBoundary(dy > 0 ? 1 : -1);
-      return;
-    }
-    final target = (_scroll.offset + dy).clamp(0.0, max);
-    await _scroll.animateTo(
-      target,
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOut,
-    );
-  }
-
-  /// 键盘左右键：整屏滚动，滚到章末/章首再按就衔接下一章。
-  ///
-  /// 漫画没有「页」的概念，用一屏高度当一页；到底后由 [_crossBoundary]
-  /// 接管（与手指上滑到边界继续拖是同一套逻辑）。
-  Future<void> scrollByPage(int dir) async {
-    if (!_scroll.hasClients) return;
-    final max = _scroll.position.maxScrollExtent;
-    final extent = _scroll.position.viewportDimension;
-    final target = (_scroll.offset + dir * extent).clamp(0.0, max);
-    await _scroll.animateTo(
-      target,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-    );
-    if (!mounted) return;
-    final atEnd = _scroll.offset >= _scroll.position.maxScrollExtent - 1;
-    final atStart = _scroll.offset <= 1;
-    if ((dir > 0 && atEnd) || (dir < 0 && atStart)) _crossBoundary(dir);
-  }
-
-  /// 菜单进度条拖动后用章内图片索引定位（不跨章）。
-  void scrollToImage(int index) {
-    final count = widget.controller.imageCount;
-    if (count <= 0 || !_scroll.hasClients) return;
-    final target = index.clamp(0, count - 1);
-    final max = _scroll.position.maxScrollExtent;
-    final offset = max <= 0
-        ? 0.0
-        : max * (count <= 1 ? 0 : target / (count - 1));
-    unawaited(
-      _scroll
-          .animateTo(
-            offset,
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-          )
-          .then((_) {
-            final ctx = mounted ? _keyOf(target).currentContext : null;
-            if (ctx != null) {
-              Scrollable.ensureVisible(
-                // ignore: use_build_context_synchronously
-                ctx,
-                duration: const Duration(milliseconds: 100),
-                alignment: 0,
-              );
-            }
-            // 拖动进度条是程序跳图，必须让进度条立刻落到新位置；
-            // 滚动路径默认不 notify（见 noteImageIndex 的说明）。
-            if (mounted) widget.controller.noteImageIndex(target, notify: true);
-          }),
-    );
-  }
-
-  /// 按滚动比例估算当前图片：图片高度不等，精确测量需要遍历全部 render object，
-  /// 进度条只要求「本章第几张」的大致位置，比例法足够且不会每帧建对象。
-  void _syncImageIndex() {
-    if (_restoring || !_scroll.hasClients) return;
-    final count = widget.controller.imageCount;
-    if (count <= 1) return;
-    final max = _scroll.position.maxScrollExtent;
-    if (max <= 0) return;
-    final ratio = (_scroll.offset / max).clamp(0.0, 1.0);
-    // 菜单关着时进度条没人看，不 notify：否则每滑过一张图就会
-    // setState 重建整个阅读页（ListView 全部可见项跟着重建）。
-    widget.controller.noteImageIndex(
-      (ratio * (count - 1)).round(),
-      notify: widget.menuVisible,
-    );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _chapter = widget.controller.chapterIndex;
-    widget.controller.addListener(_syncChapter);
-    _restorePosition();
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_syncChapter);
-    _restoreTimer?.cancel();
-    _glideTimer?.cancel();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// 续读位置恢复的定时器：换章时必须取消（见 [_restorePosition]）。
-  Timer? _restoreTimer;
-
-  /// 续读：滚回本章上次看到的那张图。
-  ///
-  /// 首帧之后才能滚（那时才有 maxScrollExtent），且图片是边加载边撑高的，
-  /// 所以先按比例滚一次、图片陆续到位后再校正一次。
-  ///
-  /// 两次都用「发起恢复时的章号」做守卫，而不是 [_chapter]：`_syncChapter` 会在
-  /// 换章时把 `_chapter` 改成新章，用它守卫等于给「换章后继续按旧图序定位」
-  /// 放行 —— 新章会先被滚到旧章读到的那张图附近，图片加载完高度一变又漂得更远，
-  /// 同时把旧图序写进新章进度。换章时由 [_syncChapter] 取消这个定时器。
-  void _restorePosition() {
-    final target = widget.controller.imageIndex;
-    if (target <= 0 || widget.controller.imageCount <= 1) return;
-    final chapter = widget.controller.chapterIndex;
-    _restoring = true;
-    // 两段式：首帧后先滚到大致位置，等图片陆续撑开高度再精确定位一次。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.controller.chapterIndex != chapter) return;
-      scrollToImage(target);
-    });
-    _restoreTimer?.cancel();
-    _restoreTimer = Timer(const Duration(milliseconds: 350), () {
-      _restoreTimer = null;
-      if (!mounted || widget.controller.chapterIndex != chapter) {
-        _restoring = false;
-        return;
-      }
-      scrollToImage(target);
-      // 恢复期 `_syncImageIndex` 不工作，这里直接把位置写准。
-      widget.controller.noteImageIndex(target);
-      _restoring = false;
-    });
-  }
-
-  /// 换章后回到第一张。
-  ///
-  /// ListView 的滚动偏移**不会**因为 itemCount 变化而自动归零：新章图片更多时
-  /// 它会原地保留旧偏移，于是「菜单显示第 1 张、画面停在第 20 多张」，而菜单那栏
-  /// 读的是 controller 的 imageIndex（=0），两边对不上。
-  ///
-  /// 而且必须等新章内容真的到了再跳：`chapterLoading` 期间列表里还是上一章的图，
-  /// 此时 `jumpTo(0)` 只是把旧列表滚回顶部，等新图替换进来偏移又落在旧位置。
-  /// controller 现在的切章是原子提交（章号与内容一起换），所以这一次通知就是
-  /// 内容到齐的时刻。
-  void _syncChapter() {
-    final controller = widget.controller;
-    if (controller.chapterIndex == _chapter) return;
-    if (controller.chapterLoading) return;
-    _chapter = controller.chapterIndex;
-    _overscroll.reset();
-    // 换章后位置由最新一次 _openChapter 决定（从章首开始），旧章的恢复态作废。
-    _restoreTimer?.cancel();
-    _restoreTimer = null;
-    _restoring = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_scroll.hasClients) _scroll.jumpTo(0);
-      _restoring = false;
-    });
-  }
-
-  bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.depth != 0) return false;
-    _markGliding();
-    if (notification is ScrollUpdateNotification ||
-        notification is ScrollEndNotification) {
-      _syncImageIndex();
-    }
-    final dir = _overscroll.accept(notification);
-    if (dir != 0) _crossBoundary(dir);
-    return false;
-  }
-
-  void _crossBoundary(int dir) {
-    if (_swapping) return;
-    final controller = widget.controller;
-    if (controller.chapterLoading) return;
-    final hasChapter = dir > 0
-        ? controller.hasNextChapter
-        : controller.hasPrevChapter;
-    _overscroll.reset();
-    _swapping = true;
-    Timer(const Duration(milliseconds: 400), () => _swapping = false);
-    if (!hasChapter) {
-      widget.onBoundary?.call(dir);
-      return;
-    }
-    unawaited(dir > 0 ? controller.nextChapter() : controller.prevChapter());
-  }
-
-  /// 一次点击的入口：漫画没有分区，单击只切菜单，所以「按停滚动」时什么也不做。
-  void _maybeToggleMenu() {
-    final abortedGlide = _tap.busyDown;
-    if (!_tap.confirm()) return;
-    if (abortedGlide) return;
-    widget.onTapCenter();
-  }
-
-  /// 按下时是否还在惯性滚动。
-  bool get _busyAtDown => _gliding;
-
-  @override
-  Widget build(BuildContext context) {
-    final textColor = widget.textColor;
-    return Listener(
-      // Listener 不进手势竞技场：单张图自己的 detector 抢走 tap 时，
-      // 这里仍能拿到同一份按下/移动数据。
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (event) => _tap.down(event, busy: _busyAtDown),
-      onPointerMove: _tap.move,
-      onPointerCancel: _tap.cancel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapUp: (_) => _maybeToggleMenu(),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScrollNotification,
-          child: ListView.builder(
-            controller: _scroll,
-            itemCount: widget.controller.images.length,
-            // 预取两屏，快速下滑时不至于频繁看到加载骨架。
-            cacheExtent: 1200,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            itemBuilder: (context, index) {
-              final url = widget.controller.images[index];
-              return _MangaImage(
-                key: _keyOf(index),
-                url: url,
-                localPath: widget.controller.imagePathOf(url),
-                transform: widget.controller.planOf(url),
-                sourceHeaders: widget.controller.imageHeadersOf(url),
-                index: index,
-                textColor: textColor,
-                // 下面两个回调共用同一个入口：同一手势只会被确认一次，
-                // 不会因为内外两层 detector 都触发而切成「开→关」。
-                onTap: _maybeToggleMenu,
-                onDoubleTap: widget.onImageDoubleTap == null
-                    ? null
-                    : () => widget.onImageDoubleTap!(index),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 单页漫画图片。
-///
-/// 失败/相对地址/空串都渲染成可读的占位块，而不是抛异常或留一片白：
-/// 漫画源常见的图片 CDN 会过期，用户至少要能看出「这一页失败了」。
-class _MangaImage extends StatelessWidget {
-  const _MangaImage({
-    super.key,
-    required this.url,
-    this.localPath,
-    this.transform,
-    this.sourceHeaders = const <String, String>{},
-    required this.index,
-    required this.textColor,
-    this.onTap,
-    this.onDoubleTap,
-  });
-
-  final String url;
-
-  /// 内核已缓存的本地图片；有它就不联网（断网也能看漫画）。
-  final String? localPath;
-
-  /// 内核算好的像素变换（书源声明式解密），没有则按原图渲染。
-  final ImageTransform? transform;
-
-  /// 书源层请求头（`Reader.GetContent.imageHeaders`）。
-  final Map<String, String> sourceHeaders;
-
-  final int index;
-  final Color textColor;
-  final VoidCallback? onTap;
-  final VoidCallback? onDoubleTap;
-
-  @override
-  Widget build(BuildContext context) {
-    // 大图按屏幕宽度解码，避免整章几十张原图把内存打满。
-    final width = MediaQuery.sizeOf(context).width;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = (width * dpr).round();
-
-    final image = CachedReaderImage(
-      url: url,
-      localPath: localPath,
-      transform: transform,
-      sourceHeaders: sourceHeaders,
-      width: double.infinity,
-      fit: BoxFit.fitWidth,
-      filterQuality: FilterQuality.medium,
-      cacheWidth: cacheWidth > 0 ? cacheWidth : null,
-      semanticLabel: '第 ${index + 1} 页',
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded || frame != null) return child;
-        // 占位高度按屏幕估：原来固定 320 会在图片到位时从 320 涨到一屏多，
-        // 下方内容整体往上跳一下，看起来就是「滚一下就抖一下」。
-        return _loading(MediaQuery.sizeOf(context).height * 0.9);
-      },
-      errorBuilder: (context, error, stackTrace) =>
-          _failure('第 ${index + 1} 页加载失败'),
-    );
-    if (onDoubleTap == null && onTap == null) return image;
-    // 单击与双击放在同一 detector：双击赢时不发 onTap（不会误弹菜单），
-    // 单击则转发给外层的菜单回调，保持原「点哪都弹菜单」的交互。
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onDoubleTap: onDoubleTap,
-      child: image,
-    );
-  }
-
-  Widget _loading(double height) {
-    return Container(
-      width: double.infinity,
-      height: height > 0 ? height : 320,
-      alignment: Alignment.center,
-      color: textColor.withValues(alpha: 0.04),
-      child: SizedBox(
-        width: 22,
-        height: 22,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: textColor.withValues(alpha: 0.35),
-        ),
-      ),
-    );
-  }
-
-  Widget _failure(String message) {
-    return Container(
-      width: double.infinity,
-      height: 200,
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(
-        border: Border.all(color: textColor.withValues(alpha: 0.2)),
-        borderRadius: BorderRadius.circular(6),
-        color: textColor.withValues(alpha: 0.04),
-      ),
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.broken_image_outlined,
-            size: 32,
-            color: textColor.withValues(alpha: 0.5),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            style: TextStyle(
-              fontSize: 12,
-              color: textColor.withValues(alpha: 0.7),
-            ),
-          ),
-        ],
       ),
     );
   }

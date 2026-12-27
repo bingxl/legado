@@ -15,6 +15,7 @@ class SettingsApi {
   static const reset = 'Settings.Reset';
   static const reader = 'Settings.Reader';
   static const systemProxy = 'Settings.SystemProxy';
+  static const mcpStatus = 'Mcp.Status';
 
   static LegadoClient get _c => LegadoClient.instance;
 
@@ -47,4 +48,8 @@ class SettingsApi {
   static Future<Map<String, dynamic>> fetchSystemProxy({
     bool refresh = false,
   }) async => asStringMap(await _c.call(systemProxy, [refresh]));
+
+  /// MCP 服务状态快照：`{running, port, url, token, toolCount, error?}`。
+  static Future<Map<String, dynamic>> fetchMcpStatus() async =>
+      asStringMap(await _c.call(mcpStatus));
 }

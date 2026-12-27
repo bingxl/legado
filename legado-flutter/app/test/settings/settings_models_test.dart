@@ -15,16 +15,16 @@ void main() {
 
   group('SettingsSchema', () {
     test('版本、页面与分组数量与 fixture 一致', () {
-      expect(schema.version, 3);
+      expect(schema.version, 4);
       expect(schema.pages, <String>['read', 'theme', 'general', 'search']);
-      expect(schema.sections.length, 8);
+      expect(schema.sections.length, 9);
       expect(
         schema.sectionsForPage('read').map((section) => section.key),
         <String>['typography', 'paging', 'readAloud'],
       );
       expect(
         schema.sectionsForPage('general').map((section) => section.key),
-        <String>['behavior', 'cache', 'network'],
+        <String>['behavior', 'cache', 'network', 'mcp'],
       );
       // 未知页面返回空列表，页面渲染成空态而不是抛异常。
       expect(schema.sectionsForPage('nope'), isEmpty);

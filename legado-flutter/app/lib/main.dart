@@ -1,10 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:legado_core/legado_core.dart' show McpHostRegistry;
 
 import 'core/bridge/legado_client.dart';
 import 'core/host/verification_host.dart';
 import 'core/input/app_back.dart';
+import 'core/mcp/read_aloud_bridge.dart';
 import 'core/net/system_proxy_platform.dart';
+import 'core/webview/headless_browser_host.dart';
+import 'core/notifications/download_notification.dart';
 import 'core/router/navigator.dart';
 import 'core/router/routes.dart';
 import 'core/theme/app_theme.dart';
@@ -49,6 +53,8 @@ Future<void> main() async {
   if (defaultTargetPlatform == TargetPlatform.android) {
     TtsForegroundService.usePlatform();
     ReadAloudManager.instance;
+    // 下载进度通知：只有 Android 有通知栏实现，其它平台是空实现。
+    DownloadNotification.usePlatform();
   }
 
   // 漫画一章动辄几十张图，默认 100MB 图片缓存只放得下十几张：往回滑两屏
@@ -59,9 +65,13 @@ Future<void> main() async {
   String? bootError;
   try {
     await LegadoClient.connect();
+    // MCP 朗读工具需要驱动 App 的 TtsPlayer 与阅读页控制器：按内核契约注册宿主实现。
+    McpHostRegistry.instance.registerReadAloud(AppReadAloudBridge());
     // 反爬人机验证要靠 App 的内置浏览器：注册一次，之后所有网络请求
     // （书源 / RSS / 登录）撞上 Cloudflare 都会自动拉起验证页。
     VerificationHost.install(appNavigatorKey);
+    // 后台 WebView：webView:true 规则与已验证域名的后续请求走同一浏览器网络栈。
+    HeadlessBrowserHost.install();
     // 配置在启动时就拉一次：阅读器打开时要同步拿到字号/背景，
     // 等到点进阅读页再去请求，第一页必然先按默认值排版再跳一次，会闪。
     // 失败不影响启动——各页面用默认值，设置页自己会重试。

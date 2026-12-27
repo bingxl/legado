@@ -21,6 +21,17 @@ export 'src/net/cloudflare.dart'
         CaptchaHandler,
         HostVerification,
         browserSafeHeaders;
+// 后台 WebView 与统一浏览器传输层：宿主注册后，书源 `{"webView":true}` 规则
+// 与已验证域名走同一 Chromium/WebView2 网络栈，解决凭证跨传输层失效。
+export 'src/net/backstage.dart'
+    show
+        BackstageHttpResponse,
+        BackstagePageHandler,
+        BackstageRequest,
+        BackstageResult,
+        BackstageTransportHandler,
+        BackstageTransportRequest,
+        HostBackstage;
 // 图片二次处理：书源 `imageDecode` 的契约（字节解密 / 像素变换声明）。
 // 带数等参数一律来自书源，内核不按地址猜任何图床的私有算法。
 export 'src/service/cache/image_decode.dart'
@@ -37,6 +48,9 @@ export 'src/util/image_url.dart'
 // 正文 `<img>` 扫描：书源可写 `src="URL,{"headers":{…}}"`（原版 imgPattern
 // 语义），App 的正文压平与内核抓取必须用同一套取 src 逻辑。
 export 'src/util/html_img.dart' show ImgTagHit, rewriteImgTags, scanImgTags;
+// MCP 宿主桥：朗读引擎在 App 侧，内核定义契约、宿主注册实现。
+export 'src/mcp/mcp_host.dart' show McpHostRegistry, McpReadAloudBridge;
+export 'src/mcp/mcp_server.dart' show McpServerStatus;
 // 网络代理：App 必须注入 Android 的系统代理检测（纯 Dart 拿不到系统设置），
 // 并在启动时探测一次；设置页还要读状态快照。
 export 'src/net/proxy.dart'

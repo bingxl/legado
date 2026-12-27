@@ -11,7 +11,7 @@ import 'package:legado_core/src/service/shelf/shelf_module.dart';
 import 'package:legado_core/src/store/store.dart';
 import 'package:test/test.dart';
 
-/// 缓存域接线测试：10 个方法 + 后台任务真实落库 + 清理。
+/// 缓存域接线测试：12 个方法 + 后台任务真实落库 + 清理。
 void main() {
   late Directory home;
   late StoreModule store;
@@ -90,7 +90,7 @@ void main() {
     fail('缓存任务 2 秒内没有结束');
   }
 
-  test('依赖与 10 个方法注册', () {
+  test('依赖与 12 个方法注册', () {
     expect(cache.name, 'cache');
     expect(cache.dependsOn, containsAll(<String>['store', 'shelf', 'reader']));
     expect(
@@ -99,6 +99,8 @@ void main() {
         'Cache.Start',
         'Cache.Cancel',
         'Cache.Jobs',
+        'Cache.Progress',
+        'Cache.CancelAll',
         'Cache.Stats',
         'Cache.Books',
         'Cache.Chapters',

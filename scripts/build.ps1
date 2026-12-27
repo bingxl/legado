@@ -23,28 +23,31 @@ $appDir = Join-Path $flutterRoot 'app'
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
-# 本机（以及多数国内网络）代理连不上 pub.dev，pub 会报 "Proxy failed to establish tunnel (502)"。
+# 国内网络环境下 pub.dev 常连不上，pub 会报 "Proxy failed to establish tunnel (502)"。
 # 只在未显式设置时补镜像，CI 想换源直接设 PUB_HOSTED_URL 覆盖即可。
 if (-not $env:PUB_HOSTED_URL) {
     $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
 }
 
-function Get-Flutter {
-    $cmd = Get-Command flutter -ErrorAction SilentlyContinue
+# 工具解析：PATH 优先；FVM 用户用 FVM_HOME 指定版本目录，未设置时回落到
+# 当前用户主目录下的 fvm/versions/stable。绝不写死某个用户的绝对路径。
+function Get-ToolPath([string]$name) {
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    # fvm 是本机实证位置；换机器时优先走 PATH。
-    $fvm = 'C:\Users\bingx\fvm\versions\stable\bin\flutter.bat'
-    if (Test-Path $fvm) { return $fvm }
-    throw '找不到 flutter（PATH 与 fvm 都没有）'
+
+    $fvmRoot = if ($env:FVM_HOME) { $env:FVM_HOME }
+               else { Join-Path $env:USERPROFILE 'fvm/versions/stable' }
+    $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        Join-Path $fvmRoot "bin/${name}.bat"
+    } else {
+        Join-Path $fvmRoot "bin/$name"
+    }
+    if (Test-Path $exe) { return $exe }
+    throw "找不到 $name：请加入 PATH，或设置 FVM_HOME 指向 FVM 版本目录"
 }
 
-function Get-Dart {
-    $cmd = Get-Command dart -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    $fvm = 'C:\Users\bingx\fvm\versions\stable\bin\dart.bat'
-    if (Test-Path $fvm) { return $fvm }
-    throw '找不到 dart（PATH 与 fvm 都没有）'
-}
+function Get-Flutter { Get-ToolPath 'flutter' }
+function Get-Dart { Get-ToolPath 'dart' }
 
 $flutter = Get-Flutter
 $ext = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
@@ -104,7 +107,7 @@ try {
         $outDir = Join-Path $appDir "build\windows\x64\runner\$Configuration"
         $exe = Join-Path $outDir "legado$ext"
 
-        # 本仓库位于 C:\Users\<u>\work（Low Mandatory Level）。go build 时代会重置标签，
+        # 仓库若位于 Low Mandatory Level 目录（某些用户目录下的工作区会被这样标记），
         # 低完整性进程写不了 %LOCALAPPDATA%，表现为 SQLite "unable to open database file (14)"。
         # Flutter 产物同样可能继承受限标签，构建后统一提到 Medium，双击才正常。
         if (($IsWindows -or $env:OS -eq 'Windows_NT') -and (Test-Path $exe)) {

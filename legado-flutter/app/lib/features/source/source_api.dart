@@ -27,6 +27,21 @@ class SourceApi {
     return (data as Map).cast<String, dynamic>();
   }
 
+  /// 按书源地址（`bookSourceUrl`）精确查，形态同 [list] 的一项（不含 raw）。
+  ///
+  /// 返回 null 表示书源已被删除 —— 详情页「来源」据此提示「未找到书源」并禁用跳转，
+  /// 换源也据此回落到「先找书源」。本地书的 `origin` 是 `loc_book`，同样返回 null。
+  static Future<Map<String, dynamic>?> findByUrl(String url) async {
+    final data = await _c.call('Source.FindByUrl', [url]);
+    return data is Map ? data.cast<String, dynamic>() : null;
+  }
+
+  /// [findByUrl] 的 id 便捷版；解析不出（书源已删）返回 null。
+  static Future<int?> findIdByUrl(String url) async {
+    final id = (await findByUrl(url))?['id'];
+    return id is num ? id.toInt() : null;
+  }
+
   /// 分组列表，含每组的书源数量。
   static Future<List<Map<String, dynamic>>> listGroups() {
     return _c.callList('Source.ListGroups');

@@ -30,22 +30,26 @@ description: 对照 Kotlin 原版 legado 核实行为语义的流程。当用户
 **反面判据**：如果结论是"我们做不到是因为架构限制"，那基本是没读原版。真·架构限制要能指出原版
 用了哪项 Flutter/Dart 拿不到的能力（极罕见），并写进 `docs/flutter-全量迁移规划.md` 的已知缺口。
 
-## 2. 拉取原版
+## 2. 准备原版 worktree
+
+在**仓库根目录**执行（下面的 `..` 一律相对仓库根，不依赖机器上的绝对位置）：
 
 ```bash
-cd /c/Users/bingx/work/code/legado
-git worktree add ../legado-original upstream-original
+# 先检测，已存在则直接复用；用完后不要销毁
+test -d ../legado-original || git worktree add ../legado-original upstream-original
 # 需要看 fork 自研的 Kotlin cli/ 时（upstream-original 没有）：
-git worktree add ../legado-master master
+test -d ../legado-master || git worktree add ../legado-master master
 ```
 
+- **复用优先**：worktree 常驻仓库外、跨会话保留。每次使用前先 `git worktree list` 或 `test -d` 检测；已存在则直接使用，不要重复 `add`。
+- **用完不销毁**：**禁止执行 `git worktree remove`**，避免下次重复检出与丢失查阅状态。
 - worktree **放在仓库外**（`../legado-original`），不要嵌套进工作区，否则会被当成源码扫描进来。
-- 只读查阅，**绝不把原版代码合回本分支**。
-- 查完 `git worktree remove ../legado-original`。
+- 只读查阅，**绝不把原版代码合回本分支**；若 worktree 存在，可先用 `git -C ../legado-original status --porcelain` 确认无本地改动。
 
 ## 3. 定位实现
 
-原版源码在 `legado-original/app/src/main/java/io/legado/app/`。**按内容搜，不要凭目录名猜**：
+原版源码在 worktree 目录 `../legado-original/app/src/main/java/io/legado/app/`。
+**按内容搜，不要凭目录名猜**：
 
 | 要查的东西 | 起点 |
 | --- | --- |
@@ -94,4 +98,4 @@ git worktree add ../legado-master master
 2. 若是"移植缺失"，同步更新受影响文档（`docs/书源字段表.md` 的实现支持状态、`docs/书源语法文档.md`、
    `AGENTS.md` 的相关约定）。
 3. 若是"有意偏离"或"原版 bug"，写进 `docs/flutter-全量迁移规划.md` 的差异记录，注明原版行为。
-4. `git worktree remove ../legado-original`，确认 `git worktree list` 干净。
+4. **保留 worktree**，不执行 `git worktree remove`；下次使用前先检测是否已存在，存在则直接复用。

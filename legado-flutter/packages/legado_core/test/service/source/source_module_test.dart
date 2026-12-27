@@ -89,6 +89,7 @@ void main() {
       containsAll(<String>[
         'Source.List',
         'Source.Get',
+        'Source.FindByUrl',
         'Source.Save',
         'Source.Delete',
         'Source.SetEnabled',
@@ -121,6 +122,29 @@ void main() {
         'Source.SyncAllSubscriptions',
       ]),
     );
+  });
+
+  test('FindByUrl：按地址精确查，形态同列表项；未删/空串返回 null', () async {
+    final view = await addSource('https://example.test/find');
+    final id = view['id'] as int;
+
+    final hit = await callMap('Source.FindByUrl', ['https://example.test/find']);
+    expect(hit['id'], id);
+    expect(hit['name'], '测试源');
+    expect(hit['raw'], '');
+
+    // 地址两边空白要容忍（书源字段常被手改带空格）。
+    expect(
+      (await callMap('Source.FindByUrl', [' https://example.test/find ']))['id'],
+      id,
+    );
+    // 不存在 / 空串 / 本地书的 `loc_book` 都返回 null，调用方据此提示"未找到书源"。
+    expect(await call('Source.FindByUrl', ['https://example.test/none']), isNull);
+    expect(await call('Source.FindByUrl', ['  ']), isNull);
+    expect(await call('Source.FindByUrl', ['loc_book']), isNull);
+
+    await call('Source.Delete', [id]);
+    expect(await call('Source.FindByUrl', ['https://example.test/find']), isNull);
   });
 
   test('Save/List/Get/Delete：列表无 raw，详情有 raw', () async {

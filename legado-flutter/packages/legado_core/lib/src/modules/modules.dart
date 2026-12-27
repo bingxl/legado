@@ -1,4 +1,5 @@
 import '../kernel/module.dart';
+import '../mcp/mcp_module.dart';
 import '../service/bookmark/bookmark_module.dart';
 import '../service/cache/cache_module.dart';
 import '../service/export/export_module.dart';
@@ -43,4 +44,5 @@ List<CoreModule> buildModules() => [
   RssModule(),
   WebDAVModule(),
   ExportModule(),
+  McpModule(),
 ];

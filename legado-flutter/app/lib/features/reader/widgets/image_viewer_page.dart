@@ -1,11 +1,30 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/image_url.dart';
+import '../../../core/widgets/reader_image_error.dart';
 
 /// 看图页图片解码失败时的统一占位（本地漫画、网络漫画、正文插图共用）。
-const Widget viewerImageErrorPlaceholder = Center(
-  child: Icon(Icons.broken_image_outlined, color: Colors.white54, size: 40),
-);
+///
+/// [onRetry] 交给各来源自己决定怎么重来：网络图清图片缓存重新拉取，
+/// 本地漫画页丢弃解压结果重新解压。null 表示只能看这个提示。
+class ViewerImageErrorPlaceholder extends StatelessWidget {
+  const ViewerImageErrorPlaceholder({super.key, this.onRetry, this.message = '图片加载失败'});
+
+  final VoidCallback? onRetry;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ReaderImageErrorTile(
+        onRetry: onRetry,
+        message: message,
+        color: Colors.white70,
+        iconSize: 40,
+      ),
+    );
+  }
+}
 
 /// 全屏看图页：阅读正文/漫画里双击图片后进入。
 ///

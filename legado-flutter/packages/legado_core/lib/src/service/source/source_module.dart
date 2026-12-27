@@ -43,6 +43,12 @@ class SourceModule extends CoreModule {
       doc: '含 raw 全文',
     );
     registry.method(
+      'Source.FindByUrl',
+      (args) async => service.findByUrl(asText(arg(args, 0)))?.toJson(),
+      params: const ['url string'],
+      doc: '按 bookSourceUrl 精确查（不含 raw）；书源已删返回 null',
+    );
+    registry.method(
       'Source.Save',
       (args) async => service
           .save(

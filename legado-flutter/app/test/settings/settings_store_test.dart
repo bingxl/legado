@@ -97,17 +97,27 @@ void main() {
     expect(store.values.length, core.current.length);
 
     final general = store.sectionsForPage('general');
-    expect(general.length, 3);
+    expect(general.length, 4);
     expect(general.first.items.single.key, 'general.promptAddToShelf');
-    // 自动缓存的三个开关由内核直接读，UI 只负责渲染。
+    // 自动缓存的四项由内核直接读，UI 只负责渲染。
     expect(
       general[1].items.map((item) => item.key),
-      <String>['cache.autoCache', 'cache.preDownloadNum', 'cache.expireDays'],
+      <String>[
+        'cache.autoCache',
+        'cache.preDownloadNum',
+        'cache.expireDays',
+        'cache.downloadReadCache',
+      ],
     );
     // 网络分组：模式与地址，默认跟随系统。
     expect(
-      general.last.items.map((item) => item.key),
+      general[2].items.map((item) => item.key),
       <String>['network.proxyMode', 'network.proxyUrl'],
+    );
+    // MCP 分组：默认关闭，端口与令牌可配。
+    expect(
+      general[3].items.map((item) => item.key),
+      <String>['mcp.enabled', 'mcp.port', 'mcp.token'],
     );
   });
 

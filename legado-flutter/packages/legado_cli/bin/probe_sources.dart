@@ -13,9 +13,11 @@ String _s(dynamic v, [int max = 80]) {
 }
 
 Future<void> main(List<String> args) async {
+  // 默认相对当前工作目录；环境变量 LEGADO_HOME 或首个参数可覆盖。
+  // 不写死任何机器的绝对路径。
   final home = args.isNotEmpty
       ? args[0]
-      : 'C:/Users/bingx/work/code/legado/.legado-dev';
+      : (Platform.environment['LEGADO_HOME'] ?? '.legado-dev');
 
   final core = LegadoCore.instance;
   await core.init(homeDir: home, version: 'dev', host: 'cli');

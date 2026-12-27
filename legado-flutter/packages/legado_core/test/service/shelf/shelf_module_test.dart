@@ -173,6 +173,30 @@ void main() {
     expect(books.single['inShelf'], isTrue);
   });
 
+  test('GetBook 带书源名：originName 是入库快照，明细里要能看到', () async {
+    const url = 'https://example.test/named';
+    store.daos.book.insert(
+      Book(
+        bookUrl: url,
+        name: '带源书',
+        author: '作者',
+        origin: 'https://example.test/s',
+        originName: '测试书源',
+        type: BookType.text,
+      ),
+    );
+    final id = store.daos.book.idOf(url)!;
+
+    final detail = await call('Shelf.GetBook', [id]) as Map<String, Object?>;
+    expect(detail['origin'], 'https://example.test/s');
+    expect(detail['originName'], '测试书源');
+    // 列表摘要不带这个字段：书架行不显示来源，别为它加传输量。
+    expect(
+      (await callList('Shelf.ListBooks', [0])).single.containsKey('originName'),
+      isFalse,
+    );
+  });
+
   test('分组是位域：一本书可属于多个分组，groupID=0 取全部', () async {
     store.daos.bookGroup.insert(
       BookGroup(groupId: 4, groupName: '第二组', order: 1, show: true),

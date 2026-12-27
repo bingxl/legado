@@ -109,6 +109,11 @@ description: 修改 legado Flutter 阅读器（app/lib/features/reader/）：分
   并把 `footerTrailingInset`（有项数 104px、只显百分比 52px）留给页脚右端，否则长章节名被压字。
 - 菜单展开时角标隐藏（底部已有进度条）；用 `IgnorePointer` 保证翻页分区照常响应。
 - 角标的百分比用 `bookReadPercent`（末页恰 100%、漫画按图序号），**不要**用落盘的 `bookPercent`。
+- **角标读数走 `controller.positionTick`，不要依赖本页 `setState`**：滚动/滑图时
+  `noteScrollPage` / `noteImageIndex`（`notify:false`）刻意只静默改页码、不 `notifyListeners()`
+  （否则整个阅读页重建，滚动掉帧）。所以角标必须用 `ValueListenableBuilder` 订阅
+  `positionTick`，否则「页码与整书百分比要等点开菜单才刷新」（已回归过一次）。
+  跨章会走 `_openChapter` 提交并 `notifyListeners`，那条路径不需要 tick。
 - 漫画的恢复定时器（350ms `Timer`）用"发起恢复时的章号"做 guard，并在 `_syncChapter` 里 cancel。
   用 `_chapter` 做 guard 会被改成新章，结果换章后仍 `scrollToImage(旧 imageIndex)`。
 
@@ -126,6 +131,19 @@ description: 修改 legado Flutter 阅读器（app/lib/features/reader/）：分
   带数由书源算好下发；`bands` 缺失 = 按原图，**绝不按地址猜**。
   `ImageProvider` 实例即缓存键（`==`/hashCode 含 url+bands+localPath+targetWidth），
   还原结果落盘 `.unscrambled.v2.png` 并延后 900ms。
+- **失败占位与重试只有一个入口**：`core/widgets/cached_reader_image.dart`（正文插图 / 网络漫画页 /
+  全屏看图三处共用），占位组件 `ReaderImageErrorTile`，`errorBuilder` 是四参
+  `(context, error, stack, retry)`，`retry == null` 表示地址本身非法、不给重试入口。
+  新增图片位置一律复用，不要再自己 `Image.network` 或自己画失败态。
+- **重试要真生效必须同时做两件事**，少一件都是"点了没反应"：
+  1. `ImageProvider.evict()`（默认连 live 一起清）—— 只清 `_cache` 不够，失败 completer 还挂在 live 上，
+     新的 `Image` resolve 会立刻拿回同一个错误；
+  2. 换 `Image` 的 key（`CachedReaderImage` 用 `_attempt`）—— 地址没变时 provider 相等，
+     `Image.didUpdateWidget` 判 `image` 未变就不会重新 resolve。
+  evict 的键必须与渲染时**同一种包装**：传了 `cacheWidth` 时 `Image` 实际用的是
+  `ResizeImage.resizeIfNeeded(...)`，拿原始 provider 去 evict 是清不掉的。
+- 本地缓存文件解码失败（下载中断留下的残片）**不要删文件**：内核 `chapter_cache` 还记着它，
+  删了离线阅读彻底没图。只在进程内标记为坏、该图改为走网络重拉（`CachedReaderImage._brokenLocal`）。
 
 ## 7. 朗读（TTS）
 
@@ -151,6 +169,7 @@ description: 修改 legado Flutter 阅读器（app/lib/features/reader/）：分
 | `pagination_test.dart` | 分页纯函数（页高、`pageIndexForOffset`） |
 | `progress_test.dart` | `ReaderProgress` 首 0 末 1 与落盘口径 |
 | `reading_progress_badge_test.dart` | 角标文字与右端 inset |
+| `progress_badge_live_test.dart` | 滚动翻页后角标**立刻**变（不许等菜单 `setState`） |
 | `reader_tap_gesture_test.dart` / `tap_zone_test.dart` | 3×3 分区与单击判定 |
 
 改完再跑 `legado-build-verify` 的全量基线（`flutter test` + `flutter analyze`）。

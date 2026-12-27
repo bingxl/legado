@@ -1,13 +1,17 @@
 package flutter.legado.bingxl.cn
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -30,6 +34,8 @@ class MainActivity : FlutterActivity() {
     private const val PROXY_CHANNEL = "flutter.legado/proxy"
     private const val TTS_SERVICE_CHANNEL = "flutter.legado/tts_service"
     private const val TTS_EVENTS_CHANNEL = "flutter.legado/tts_service_events"
+    private const val DOWNLOAD_NOTIFICATION_CHANNEL = "flutter.legado/download_notification"
+    private const val DOWNLOAD_EVENTS_CHANNEL = "flutter.legado/download_events"
     private const val NOTIFICATION_PERMISSION_REQUEST = 2001
   }
 
@@ -52,6 +58,7 @@ class MainActivity : FlutterActivity() {
     super.configureFlutterEngine(flutterEngine)
     configureTtsServiceChannel(flutterEngine)
     configureProxyChannel(flutterEngine)
+    configureDownloadNotificationChannel(flutterEngine)
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
       .setMethodCallHandler { call, result ->
         when (call.method) {
@@ -181,6 +188,64 @@ class MainActivity : FlutterActivity() {
       }
   }
 
+  /// 下载进度通知：Dart 只在「有下载」时每秒推一次快照，这里只负责画。
+  /// 取消按钮走广播回 Dart，再由内核 `Cache.CancelAll` 真正停队列。
+  private fun configureDownloadNotificationChannel(flutterEngine: FlutterEngine) {
+    val messenger = flutterEngine.dartExecutor.binaryMessenger
+    EventChannel(messenger, DOWNLOAD_EVENTS_CHANNEL).setStreamHandler(
+      object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+          DownloadNotification.setEventSink(events)
+        }
+
+        override fun onCancel(arguments: Any?) {
+          DownloadNotification.setEventSink(null)
+        }
+      },
+    )
+    MethodChannel(messenger, DOWNLOAD_NOTIFICATION_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "update" -> {
+          requestNotificationPermissionIfNeeded()
+          DownloadNotification.show(
+            this,
+            call.argument<String>("title")?.takeIf { it.isNotBlank() } ?: "离线缓存",
+            call.argument<String>("text").orEmpty(),
+            call.argument<Int>("progress") ?: 0,
+            call.argument<Int>("max") ?: 0,
+          )
+          result.success(null)
+        }
+
+        "hide" -> {
+          DownloadNotification.hide(this)
+          result.success(null)
+        }
+
+        else -> result.notImplemented()
+      }
+    }
+  }
+
+  private val downloadCancelReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action == DownloadNotification.ACTION_CANCEL) {
+        DownloadNotification.emit("cancel")
+      }
+    }
+  }
+
+  override fun onCreate(savedInstanceState: android.os.Bundle?) {
+    super.onCreate(savedInstanceState)
+    // 导出属性显式声明为「仅本应用」：取消广播是我们自己的 PendingIntent 发的。
+    ContextCompat.registerReceiver(
+      this,
+      downloadCancelReceiver,
+      IntentFilter(DownloadNotification.ACTION_CANCEL),
+      ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
+  }
+
   private fun readSystemProxy(): String? {
     val selector = ProxySelector.getDefault() ?: return null
     // 探针地址只用来问「当前网络走不走代理」，不会真的发起连接。
@@ -241,6 +306,11 @@ class MainActivity : FlutterActivity() {
 
   override fun onDestroy() {
     super.onDestroy()
+    try {
+      unregisterReceiver(downloadCancelReceiver)
+    } catch (_: IllegalArgumentException) {
+      // 没注册成功（例如进程重建时 onCreate 抛过）就不该再抛一次。
+    }
     executor.shutdownNow()
     holders.keys.toList().forEach { close(it) }
   }

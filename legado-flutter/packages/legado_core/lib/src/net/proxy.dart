@@ -226,6 +226,11 @@ class ProxyRegistry {
 
   /// `dart:io` 的 `findProxy` 回调。**必须同步**，所以只读缓存。
   static String findProxyFor(Uri uri) {
+    // 本机回环地址（含本地 MCP 服务）永远直连，不能被系统代理劫持。
+    final host = uri.host.toLowerCase();
+    if (host == '127.0.0.1' || host == 'localhost' || host == '::1') {
+      return 'DIRECT';
+    }
     final endpoint = effective;
     return endpoint == null ? 'DIRECT' : 'PROXY ${endpoint.authority}';
   }

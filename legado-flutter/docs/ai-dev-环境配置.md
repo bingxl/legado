@@ -1,7 +1,8 @@
 # AI 开发环境说明（国内镜像 + Flutter AI 工具链）
 
 > 本文件由 WorkBuddy 依据 `docs.flutter.cn` 官方文档整理，适用于中国大陆网络环境下的 Flutter/Dart 开发。
-> 完整版本见本机技能：`C:\Users\bingx\.workbuddy\skills\flutter-cn-ai-dev\SKILL.md`
+> 完整版本见用户级技能 `~/.workbuddy/skills/flutter-cn-ai-dev/SKILL.md`
+> （`~` 表示当前用户主目录，实际安装位置随机器而定）。
 
 ## 一、国内镜像（已配置完毕）
 
@@ -23,11 +24,12 @@ export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
 
 | 镜像 | `download.flutter.io` | 结论 |
 |------|----------------------|------|
-| `storage.flutter-io.cn`（CFUG） | ✅ 200 | **本机使用** |
+| `storage.flutter-io.cn`（CFUG） | ✅ 200 | **本项目使用** |
 | `mirrors.tuna.tsinghua.edu.cn/flutter` | ❌ 404 | 引擎产物拉不到，构建卡死 |
 | `storage.googleapis.com`（官方） | ✅ 200 | 可用但慢 |
 
-Gradle 引擎仓库兜底已写入 `C:\Users\bingx\.gradle\init.gradle`（阿里云 / 腾讯云 Maven + `storage.flutter-io.cn/download.flutter.io`）。
+Gradle 引擎仓库兜底写入用户级 `~/.gradle/init.gradle`（阿里云 / 腾讯云 Maven +
+`storage.flutter-io.cn/download.flutter.io`）；该文件属于机器环境配置，不随仓库分发。
 
 ### 发布到 pub.dev 的例外
 
@@ -58,15 +60,16 @@ Gradle 引擎仓库兜底已写入 `C:\Users\bingx\.gradle\init.gradle`（阿里
 ### 重新安装官方 skills（GitHub 直连失败时）
 
 ```bash
-cd /tmp
+cd <临时目录>          # Linux/macOS 用 /tmp，Windows 用 %TEMP%
 git clone --depth 1 https://github.com/flutter/agent-plugins.git flutter-agent-plugins
 git clone --depth 1 https://github.com/dart-lang/skills.git dart-skills
-cd <项目根>
-npx --yes skills add /tmp/flutter-agent-plugins --skill '*' --agent universal --yes
-npx --yes skills add /tmp/dart-skills --skill '*' --agent universal --yes
+cd <仓库根>
+npx --yes skills add <临时目录>/flutter-agent-plugins --skill '*' --agent universal --yes
+npx --yes skills add <临时目录>/dart-skills --skill '*' --agent universal --yes
 ```
 
 `npx skills add <github-url>` 会因 SSL 中断失败，**先 clone 到本地再从本地路径装**是可靠路径。
+临时目录用占位符表示，按当前系统填写即可，不要写死某台机器的具体路径。
 
 ### MCP server 客户端配置位置
 
@@ -86,23 +89,26 @@ npx --yes skills add /tmp/dart-skills --skill '*' --agent universal --yes
 dart run skills@ get
 ```
 
-## 三、本机环境速查
+## 三、环境版本要求（与安装位置无关）
 
-| 项 | 值 |
+| 项 | 版本 / 解析方式 |
 |----|-----|
-| Flutter | `C:\Users\bingx\fvm\versions\stable` → 3.38.3 stable |
-| Dart | 3.10.1 stable |
-| JDK | `C:\Program Files\Java\jdk-25.0.5.1`（Gradle 9.2.1 支持 Java 25；daemon 版本由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` 钉死，`gradle.properties` 不再写 `org.gradle.java.home`） |
-| Android SDK | `C:\Users\bingx\AppData\Local\Android\Sdk` |
+| Flutter | 3.38.3 stable；用 PATH 里的 `flutter`，或 FVM 的 `$FVM_HOME/versions/stable` |
+| Dart | 3.10.1 stable；用 PATH 里的 `dart` |
+| JDK | 25（任意发行版）；Gradle 9.2.1 支持 Java 25，daemon 版本由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` + `toolchainVendor` 钉死，`gradle.properties` 不写 `org.gradle.java.home` |
+| Android SDK | 路径由 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 给出，随机器而定 |
+
+安装目录不作为文档内容：换机器时按上述变量或 PATH 解析，不要把本机路径写进来。
 
 ## 四、构建命令
 
 ```bash
-cd C:/Users/bingx/work/code/legado/legado-flutter/app
+cd legado-flutter/app          # 从仓库根进入（按自己的克隆位置执行）
 FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
-  /c/Users/bingx/fvm/versions/stable/bin/flutter build apk --release --no-pub
+  flutter build apk --release --no-pub
 ```
 
+`flutter` 取自 PATH（或 FVM 激活的版本），命令里不写死 SDK 安装路径。
 `--no-pub` 必要：依赖已由 `pubspec.lock` 锁定，pub 走国内镜像偶尔会挂。
 
 ## 五、排障速查

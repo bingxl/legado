@@ -133,6 +133,26 @@ class ReaderController extends ChangeNotifier {
   /// 菜单进度条与落盘都按它算章内进度（而不是全书页数）。
   int _imageIndex = 0;
 
+  /// 「当前项」变化的轻量广播：值本身无意义（单调自增），只作为重建信号。
+  ///
+  /// 滚动/滑图过程中页码与整书百分比要**实时**变，但不能走 [notifyListeners]：
+  /// 那会重建整个阅读页（页层子树 + 菜单），滚动会掉帧，所以
+  /// [noteScrollPage] / [noteImageIndex] 默认只静默记录页码。代价是右下角
+  /// 角标要等下一次整页重建才刷新（表现为「只有点开菜单才更新」）。
+  ///
+  /// 角标用 `ValueListenableBuilder` 订阅它：滚动时只有角标这一小块重建，
+  /// 正文与页层不动。
+  final ValueNotifier<int> positionTick = ValueNotifier<int>(0);
+
+  /// 通知订阅了 [positionTick] 的轻量组件（角标）刷新一次读数。
+  ///
+  /// `_closed` 之后不再发：`positionTick` 已在 [dispose] 里释放，晚到的
+  /// 滚动回调再改它会触发 "used after being disposed"。
+  void _tickPosition() {
+    if (_closed) return;
+    positionTick.value++;
+  }
+
   /// 漫画章的图片地址。core 返回的已是绝对直链；为空表示本章是文字章。
   List<String> get images => _images;
 
@@ -170,6 +190,44 @@ class ReaderController extends ChangeNotifier {
 
   /// 当前章图片应带的书源层请求头。空表表示书源没配 `header`。
   Map<String, String> get imageHeaders => _imageHeaders;
+
+  /// 当前章的漫画快照；文字章或未加载时为 null。
+  ///
+  /// 连续流需要自己持有每一章的图片表，不能依赖 controller 的「当前章」：
+  /// 视口里同时可能有上一章末尾和下一章开头。
+  MangaChapterData? get currentMangaData {
+    if (!isManga) return null;
+    return MangaChapterData(
+      chapterIndex: _chapterIndex,
+      title: _chapterTitle,
+      images: _images,
+      imagePaths: _imagePaths,
+      imagePlans: _imagePlans,
+      imageHeaders: _imageHeaders,
+    );
+  }
+
+  /// 取任意章的漫画快照，供连续流预取邻章。
+  ///
+  /// 只读数据，不改当前章、不触发视图定位；复用 [_chapterData] 的缓存与
+  /// in-flight 去重，同一章被连续流和切章同时请求时只发一次 RPC。
+  Future<MangaChapterData?> loadMangaChapter(int index) async {
+    if (_chapters.isEmpty || index < 0 || index >= _chapters.length) {
+      return null;
+    }
+    final data = await _chapterData(index);
+    final hasText = data.paragraphs.any((p) => p.trim().isNotEmpty);
+    if (data.images.isEmpty || hasText) return null;
+    final fallback = '${_chapters[index]['title'] ?? ''}';
+    return MangaChapterData(
+      chapterIndex: index,
+      title: data.title.isNotEmpty ? data.title : fallback,
+      images: data.images,
+      imagePaths: data.imagePaths,
+      imagePlans: data.imagePlans,
+      imageHeaders: data.imageHeaders,
+    );
+  }
 
   /// 当前章图片应带的书源层请求头；当前章没有时向最近几章借用。
   Map<String, String> imageHeadersOf(String url) {
@@ -252,13 +310,20 @@ class ReaderController extends ChangeNotifier {
   /// 就等于「滑过几张图就 setState 几次」，整个阅读页（含 ListView 的所有
   /// 可见项）跟着重建 —— 这是滚动卡顿的主要来源。菜单关着时没人需要这份
   /// 通知，只记进度；菜单开着（进度条可见）才通知刷新。
+  ///
+  /// 但右下角角标始终可见，所以不论 [notify] 与否都 tick 一次
+  /// [positionTick]：那种通知只重建角标。
   void noteImageIndex(int index, {bool notify = false}) {
     if (_images.isEmpty) return;
     final clamped = index.clamp(0, _images.length - 1);
     if (clamped == _imageIndex) return;
     _imageIndex = clamped;
     _scheduleSave();
-    if (notify) notifyListeners();
+    if (notify) {
+      notifyListeners();
+    } else {
+      _tickPosition();
+    }
   }
 
   PageSlice? get currentPage {
@@ -487,6 +552,42 @@ class ReaderController extends ChangeNotifier {
     await _openChapter(next, notifyStart: notifyStart);
   }
 
+  /// 连续流靠手势跨过章界后，让 controller 跟上视图位置。
+  ///
+  /// 与 [nextChapter] / [prevChapter] 的区别：不抓取、不换页表、不重置任何
+  /// 视图位置，只把「当前章 + 章内第几张图」提交成新值。视图自己持有整个
+  /// 连续画布，章节切换对它来说不是一次导航。
+  ///
+  /// 旧章进度先发一次：`saveProgress` 在首个 await 之前就同步读完了当前章
+  /// 字段，所以紧接着改字段不会把它写成新章。
+  void followManga(MangaChapterData chapter, int imageIndex) {
+    if (_closed || chapter.images.isEmpty) return;
+    if (chapter.chapterIndex == _chapterIndex) {
+      noteImageIndex(imageIndex);
+      return;
+    }
+    if (_images.isNotEmpty) unawaited(saveProgress(force: true));
+    _loadToken++; // 顶掉还在飞的显式切章请求，避免它稍后把画面拽回去
+    _chapterLoading = false;
+    _chapterIndex = chapter.chapterIndex;
+    _chapterTitle = chapter.title;
+    _paragraphs = const [];
+    _imageUrls = const {};
+    _images = chapter.images;
+    _imagePaths = chapter.imagePaths;
+    _imagePlans = chapter.imagePlans;
+    _imageHeaders = chapter.imageHeaders;
+    _pages = const [];
+    _pageIndex = 0;
+    _imageIndex = imageIndex.clamp(0, chapter.images.length - 1);
+    _hasContent = true;
+    _error = null;
+    _saveTimer?.cancel();
+    notifyListeners();
+    _scheduleSave();
+    unawaited(_recordRead(chapter.chapterIndex));
+  }
+
   Future<void> prevChapter({bool notifyStart = true}) async {
     final previous = _readableBackward(_chapterIndex - 1);
     if (previous == null) return;
@@ -537,7 +638,9 @@ class ReaderController extends ChangeNotifier {
       final removable = _pagesMemo.keys
           .where((k) => k != index && k != _chapterIndex)
           .toList(growable: false);
-      for (final k in removable.take(_pagesMemo.length - _maxMemoizedChapters)) {
+      for (final k in removable.take(
+        _pagesMemo.length - _maxMemoizedChapters,
+      )) {
         _pagesMemo.remove(k);
       }
     }
@@ -642,7 +745,6 @@ class ReaderController extends ChangeNotifier {
     // 切章前先把上一章的位置落盘，避免「退出后回到更早的位置」。
     if (_pages.isNotEmpty) await saveProgress(force: true);
     if (token != _loadToken) return;
-
 
     var loaded = false;
     try {
@@ -811,11 +913,15 @@ class ReaderController extends ChangeNotifier {
   }
 
   /// 滚动模式用：滚动过程中只更新页码，不 notify（否则会重建 ListView 造成抖动）。
+  ///
+  /// 但右下角角标必须实时跟上，所以静默写入后单独 tick 一次
+  /// [positionTick]（只重建角标，不重建正文）。
   void noteScrollPage(int index) {
     if (_pages.isEmpty) return;
     final clamped = index.clamp(0, _pages.length - 1);
     if (clamped == _pageIndex) return;
     _pageIndex = clamped;
+    _tickPosition();
     _scheduleSave();
   }
 
@@ -901,6 +1007,7 @@ class ReaderController extends ChangeNotifier {
     // 所以这里先把请求发出去，再把 _closed 置位（否则会被自身的守卫拦掉）。
     unawaited(_saveBeforeExit());
     _closed = true;
+    positionTick.dispose();
     super.dispose();
   }
 
@@ -941,6 +1048,38 @@ class ChapterPages {
 
   PageSlice get first => pages.first;
   PageSlice get last => pages.last;
+}
+
+/// 一章网络漫画的完整快照。
+///
+/// 连续流在窗口里同时保留多章，所以每张图都必须自带所属章的缓存路径、
+/// 解密参数和请求头，不能再从 controller 的「当前章」字段去借。
+class MangaChapterData {
+  const MangaChapterData({
+    required this.chapterIndex,
+    required this.title,
+    required this.images,
+    this.imagePaths = const {},
+    this.imagePlans = const {},
+    this.imageHeaders = const {},
+  });
+
+  final int chapterIndex;
+  final String title;
+  final List<String> images;
+  final Map<String, String> imagePaths;
+  final Map<String, ImageTransform> imagePlans;
+  final Map<String, String> imageHeaders;
+
+  String? pathOf(String url) {
+    final key = normalizeImageUrl(url) ?? url;
+    return imagePaths[key];
+  }
+
+  ImageTransform? planOf(String url) {
+    final key = normalizeImageUrl(url) ?? url;
+    return imagePlans[key];
+  }
 }
 
 class _ChapterData {

@@ -107,6 +107,20 @@ class SourceService {
     return [for (final source in sources) _brief(source)];
   }
 
+  /// 按 `bookSourceUrl` 精确查（不含 `raw`，形态同 `Source.List` 的一项）。
+  ///
+  /// 对齐原版 `bookSourceDao.getBookSource(book.origin)` 的两处用法：详情页点
+  /// 「来源」跳书源编辑页、换源时把搜索结果的书源地址翻成 `sourceId`
+  /// （`Source.ChangeSource` 只认整数 id，搜索结果里只有 `origin` 地址）。
+  ///
+  /// 书源已删除或地址为空返回 null；本地书的 `origin`（`loc_book`）自然查不到。
+  SourceView? findByUrl(String url) {
+    final key = url.trim();
+    if (key.isEmpty) return null;
+    final source = _dao.getBookSource(key);
+    return source == null ? null : _brief(source);
+  }
+
   SourceView get(int id) {
     final source = _require(id);
     final view = _brief(source);

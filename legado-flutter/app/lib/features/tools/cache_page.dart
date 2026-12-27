@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/bridge/legado_client.dart';
+import '../../core/notifications/download_watcher.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/book_cover.dart';
 import 'tools_api.dart';
@@ -30,7 +31,15 @@ class _CachePageState extends State<CachePage> {
   @override
   void initState() {
     super.initState();
+    // 缓存任务的下载进度推到通知栏（与阅读页共用同一个计时器）。
+    DownloadWatcher.instance.attach();
     _load();
+  }
+
+  @override
+  void dispose() {
+    DownloadWatcher.instance.detach();
+    super.dispose();
   }
 
   /// [silent] 用于下拉刷新与删除后的重拉：不清空已有列表，
@@ -140,7 +149,7 @@ class _CachePageState extends State<CachePage> {
         );
       case _BatchAction.recache:
         await _batch(
-          (id) => ToolsApi.cacheStart(id, 'all'),
+          (id) => ToolsApi.cacheStart(id, 'all', refresh: true),
           '开始重新缓存',
         );
       case _BatchAction.cancel:
@@ -191,12 +200,12 @@ class _CachePageState extends State<CachePage> {
     );
   }
 
-  /// 全部重新缓存：已缓存的章也重抓一遍（`Cache.Start` 内部走 refresh，
-  /// 不会命中旧缓存）。书源修了正文、或缓存里是防爬占位页时用这个。
+  /// 全部重新缓存：已缓存的章也重抓一遍（显式 `refresh: true`，不看
+  /// `cache.downloadReadCache`）。书源修了正文、或缓存里是防爬占位页时用这个。
   Future<void> _recacheBook(Map<String, dynamic> book) async {
     final name = _bookName(book);
     await _run(
-      () => ToolsApi.cacheStart(toolsInt(book['bookId']), 'all'),
+      () => ToolsApi.cacheStart(toolsInt(book['bookId']), 'all', refresh: true),
       '已开始重新缓存《$name》全部章节',
     );
   }

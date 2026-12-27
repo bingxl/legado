@@ -84,7 +84,7 @@
 | 模式自动识别（`@css:` `@@` `@XPath:` `@Json:` `$.` `//` / 内容是否 JSON） | ✅ |
 
 **未做**：URL 的 `charset` 实际转码（gbk → 需要 `gbk_codec`，留给 net 层，`AnalyzedUrl.charset` 已透出）、
-`webView` / `webJs` 的实际渲染（执行环境没有 WebView）、`proxy` / `serverID` 的落地。
+`proxy` / `serverID` 的落地。`webView` / `webJs` 已由 App 侧 `HeadlessBrowserHost` 落地（后台 WebView 渲染）。
 
 ## 三、留给谁 / 怎么接
 

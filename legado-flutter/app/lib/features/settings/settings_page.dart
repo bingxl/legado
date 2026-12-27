@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/router/routes.dart';
 import 'settings_models.dart';
 import 'settings_store.dart';
+import 'widgets/mcp_status_tile.dart';
 import 'widgets/proxy_status_tile.dart';
 import 'widgets/settings_section_view.dart';
 import 'widgets/settings_status_body.dart';
@@ -51,20 +52,29 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  /// 通用分组里只有「网络」需要特化：手动模式才显示地址框，并在分组下方挂
-  /// 一条实时状态（系统检测到什么 / 现在实际走哪）。其余分组照 Schema 渲染。
+  /// 通用分组里两处需要特化：
+  /// - 网络：手动模式才显示地址框，并在分组下方挂实时代理状态；
+  /// - MCP：启用后挂服务状态行（地址、令牌、工具数）。
+  /// 其余分组照 Schema 渲染。
   Widget _sectionView(SettingsSection section, SettingsStore store) {
-    if (section.key != 'network') {
-      return SettingsSectionView(section: section, store: store);
+    if (section.key == 'network') {
+      return SettingsSectionView(
+        section: section,
+        store: store,
+        isItemVisible: (item) =>
+            item.key != 'network.proxyUrl' ||
+            store.values['network.proxyMode'] == 'manual',
+        footer: ProxyStatusTile(store: store),
+      );
     }
-    return SettingsSectionView(
-      section: section,
-      store: store,
-      isItemVisible: (item) =>
-          item.key != 'network.proxyUrl' ||
-          store.values['network.proxyMode'] == 'manual',
-      footer: ProxyStatusTile(store: store),
-    );
+    if (section.key == 'mcp') {
+      return SettingsSectionView(
+        section: section,
+        store: store,
+        footer: McpStatusTile(store: store),
+      );
+    }
+    return SettingsSectionView(section: section, store: store);
   }
 }
 

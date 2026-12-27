@@ -204,7 +204,7 @@ class SettingsSchema {
 /// `search` 页不出现在设置中心，只给搜索页持久化「精确搜索 / 搜索范围」两个条件：
 /// 设置服务只认 Schema 里的 key，未知 key 会被写路径静默丢弃。
 const SettingsSchema defaultSettingsSchema = SettingsSchema(
-  version: 3,
+  version: 4,
   pages: <String>['read', 'theme', 'general', 'search'],
   sections: <SettingSection>[
     SettingSection(
@@ -408,6 +408,14 @@ const SettingsSchema defaultSettingsSchema = SettingsSchema(
           step: 1,
           unit: '天',
         ),
+        SettingItem(
+          key: 'cache.downloadReadCache',
+          kind: SettingKind.switchToggle,
+          title: '下载时先读缓存',
+          desc: '离线缓存命中有效缓存就跳过抓取、只补缺图（省流量）；关闭则一律重新抓取。'
+              '「全部重新缓存」始终重抓，不受此项影响',
+          defaultValue: true,
+        ),
       ],
     ),
     SettingSection(
@@ -433,6 +441,39 @@ const SettingsSchema defaultSettingsSchema = SettingsSchema(
           kind: SettingKind.text,
           title: '代理地址',
           desc: '仅手动模式生效，如 127.0.0.1:7890 或 http://127.0.0.1:7890；留空等于不使用代理。不支持 SOCKS 与代理认证',
+          defaultValue: '',
+        ),
+      ],
+    ),
+    SettingSection(
+      key: 'mcp',
+      page: 'general',
+      title: 'MCP 服务',
+      desc: '向本机 AI 客户端开放书源、缓存、朗读与设置等工具；仅监听 127.0.0.1，默认关闭',
+      items: <SettingItem>[
+        SettingItem(
+          key: 'mcp.enabled',
+          kind: SettingKind.switchToggle,
+          title: '启用 MCP 服务',
+          desc: '开启后立即在本机启动 MCP HTTP 服务；关闭即停止，不会常驻',
+          defaultValue: false,
+        ),
+        SettingItem(
+          key: 'mcp.port',
+          kind: SettingKind.number,
+          title: '监听端口',
+          desc: '0 表示随机端口；修改后立即重启服务',
+          defaultValue: 17890,
+          min: 0,
+          max: 65535,
+          step: 1,
+          unit: '端口',
+        ),
+        SettingItem(
+          key: 'mcp.token',
+          kind: SettingKind.text,
+          title: '访问令牌',
+          desc: '留空时首次启用自动生成随机令牌并写入此项；客户端需在 Authorization 中带 Bearer <令牌>',
           defaultValue: '',
         ),
       ],

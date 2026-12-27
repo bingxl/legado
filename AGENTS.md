@@ -7,13 +7,12 @@
 > - `upstream-original` 分支 —— 上游 gedoor/legado 快照（含 `app/`、`modules/`、Gradle 体系及原版文档）。
 > - `master` / `archive/wails-v3` 分支 —— 另含 fork 自研的 Kotlin `cli/`（`upstream-original` 没有）。
 >
-> **需要对照原版语义时，用 git worktree 拉取后查看，不要把原版代码合回本分支**：
+> **需要对照原版语义时，先检测 worktree 是否存在，不存在再拉取；用完后不要销毁，也不要把原版代码合回本分支**：
 > ```bash
-> git worktree add ../legado-original upstream-original   # 原版 Android/规则引擎/Gradle
-> git worktree add ../legado-master master                # 仅当需要看 Kotlin cli/ 时
-> # 查完移除：git worktree remove ../legado-original
+> test -d ../legado-original || git worktree add ../legado-original upstream-original   # 原版 Android/规则引擎/Gradle
+> test -d ../legado-master || git worktree add ../legado-master master                 # 仅当需要看 Kotlin cli/ 时
 > ```
-> worktree 目录放仓库外（如 `../legado-original`），避免嵌套进本工作区。
+> worktree 常驻仓库外（如 `../legado-original`）跨会话复用，禁止执行 `git worktree remove`；也不要嵌套进本工作区，避免被当成源码扫描进来。
 >
 > **仓库结构**：
 > - `legado-flutter/packages/legado_core` —— 纯 Dart 内核（领域模型、书源规则引擎、持久化、服务层），
@@ -135,15 +134,26 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
 | `legado-reader-dev` | 阅读页布局/分页/滚动/跨章/进度/TTS/漫画 |
 | `legado-source-authoring` | 编写或调试书源、搜索 0 条、正文空、图片异常、CF 验证 |
 
-完整索引与"任务 → skill 组合"见 `.agents/skills/README.md`。两条硬规则：
+完整索引与"任务 → skill 组合"见 `.agents/skills/README.md`。三条硬规则：
 
 - **任何"原版是否支持"的问题，先加载 `legado-align-upstream`**。禁止在未读原版的情况下把
   能力缺口解释成"既有语义限制"——本项目已因此返工过一次。
 - **改完代码按 `legado-build-verify` 跑基线**：core 全绿 + app 全绿 + 两侧 analyze 零 error，
   缺一不算完成。
+- **编写 / 调试 / 测试书源期间禁止改项目代码**（`legado_core`、`legado-flutter/app`、
+  `scripts/`）。书源问题的第一嫌疑永远是书源本身（选择器、规则、header、内嵌 JSON）。
+  若确认根因是内核/应用的 bug 或缺少通用能力，**先产出"代码更改计划"**（根因证据 +
+  影响面 + 拟改文件与语义 + 回归测试点），**交用户确认后再动手**；未获确认前只能改
+  `sources/*.json`。计划落地前若书源必须绕开，把绕法写进书源并标注 TODO 注释性说明。
 
 ## Conventions
 
+- **文档与脚本里的路径一律通用**：不得写死本机绝对路径、用户名、设备 IP、SDK/FVM 安装目录
+  （如 `/c/Users/<u>/...`、`C:\Users\<u>\...`、`192.168.x.x`、固定版本的 JDK 目录）。
+  统一写法：仓库内路径用相对路径（`legado-flutter/`、`../legado-original`），用户目录用 `~` /
+  `$env:USERPROFILE`，工具用 PATH 或 `FVM_HOME` / `LEGADO_HOME` 等环境变量，
+  运行参数用 `<占位符>` 并说明按当前环境填写。worktree 路径相对仓库根，与机器无关。
+  例外：应用 ID / 包名 `flutter.legado.bingxl.cn` 是标识不是路径，保持原样。
 - **临时文件统一放 `tmp/`**：任何调试、测试、验证、探针等动作产生的中间文件/临时文件
   （脚本、日志、截图、临时 APK、导出数据、临时数据库、一次性 dart/py 脚本等）一律写到仓库
   根目录 `tmp/` 下（已在 `.gitignore` 忽略），禁止散落在仓库根目录或源码目录。
@@ -156,6 +166,10 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   正确做法：提供可由书源表达的通用机制（如 `header` 的 `@js:` 用 `java.get('书源自己的键')`），
   把"读哪个键 / 调哪个接口 / 匹配哪个类"交给书源规则决定；书源 JSON 放在 `sources/`，
   站点改动只改书源、不改代码。判断标准：一段逻辑若换个书源就不成立，它就不该出现在代码里。
+- **书源 `bookSourceComment` 只写维护要点**：站点形态 + 接手必须知道的坑，≤ 200 字符；
+  **不写**排查过程、修复记录、实测流水账、字段教程、机器环境信息。详细研究笔记落
+  `docs/书源笔记/<源名>.md` 或 `tmp/`，不要塞进 JSON。规则与示例见
+  `legado-source-authoring` skill §0.1。
 - **请求头只有一个合并点，三层 + 一条旁路**（HTTP 与图片同一套，改一处必查另一处）：
   优先级由低到高是 ①软件默认（UA/Accept/Accept-Language，缺省按 URL origin 补 Referer）
   → ②书源 `header` 的 `@js:`/`<js>` 动态求值 → ③书源 `header` 静态 JSON + 用户粘贴的请求头

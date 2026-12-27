@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado/core/widgets/cached_reader_image.dart';
+import 'package:legado/core/widgets/reader_image_error.dart';
 import 'package:path/path.dart' as p;
 
 /// 图片章离线可读的最后一环：内核把图片落盘后，阅读器必须真的读文件，
@@ -34,7 +35,28 @@ void main() {
           url: url,
           localPath: path,
           fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+          errorBuilder: (_, _, _, _) => const Icon(Icons.broken_image_outlined),
+        ),
+      ),
+    );
+  }
+
+  /// 走真实失败占位的用例：占位上要能点重试。
+  Widget buildRetrySubject(String url, String? path, {VoidCallback? onTap}) {
+    return MaterialApp(
+      home: Scaffold(
+        body: CachedReaderImage(
+          url: url,
+          localPath: path,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stack, retry) => ReaderImageErrorTile(
+            onRetry: retry == null
+                ? null
+                : () {
+                    onTap?.call();
+                    retry();
+                  },
+          ),
         ),
       ),
     );
@@ -82,5 +104,39 @@ void main() {
 
     expect(find.byType(Image), findsNothing);
     expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
+  });
+
+  testWidgets('非法地址的占位不给重试入口（重试也无从下手）', (tester) async {
+    await tester.pumpWidget(buildRetrySubject('/relative/a.png', null));
+    await tester.pump();
+
+    expect(find.text('图片加载失败'), findsOneWidget);
+    expect(find.text('点击重试'), findsNothing);
+  });
+
+  testWidgets('网络图失败时提示加载失败，点击重试后重新拉取这一张', (tester) async {
+    // widget test 里所有网络请求都被拦成 400，Image.network 必然进 errorBuilder。
+    var tapped = 0;
+    await tester.pumpWidget(
+      buildRetrySubject(
+        'https://cdn.example.com/broken.png',
+        null,
+        onTap: () => tapped += 1,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('图片加载失败'), findsOneWidget);
+    expect(find.text('点击重试'), findsOneWidget);
+    final before = tester.widget<Image>(find.byType(Image)).key;
+
+    await tester.tap(find.text('点击重试'));
+    await tester.pumpAndSettle();
+
+    expect(tapped, 1);
+    // 换 key 是重试生效的关键：地址没变，provider 相等，不换 key 的话
+    // Image 会直接复用手上那个已经报错的 completer，点了等于没点。
+    final after = tester.widget<Image>(find.byType(Image)).key;
+    expect(after, isNot(before));
   });
 }

@@ -2764,11 +2764,22 @@ class SourceFetchService {
     final dynamicHeaders = source == null ? const <String, String>{} : await _dynamicHeaders(source);
     final headers = <String, String>{...dynamicHeaders, ...extraHeaders, ...analyzed.headers};
     final client = headers.isEmpty ? _net : _net.withHeaders(headers);
-    // WebView 规则（`{"webView":true}` / `webJs`）：桌面与移动端都没有
-    // 可编程的渲染环境，只能用普通 HTTP 顶上。打一条日志，免得书源作者
-    // 以为自己的规则失效了。
+    // WebView 规则（`{"webView":true}` / `webJs`）：对齐原版 BackstageWebView，
+    // 由宿主的无界面 WebView 加载并取回渲染后的 HTML + Cookie。
+    // 未注册宿主（CLI / 单测）时透明退回普通 HTTP。
     if (analyzed.useWebView || (analyzed.webJs ?? '').trim().isNotEmpty) {
-      _log.info('规则要求 WebView 渲染，已退回普通 HTTP 请求: ${analyzed.ruleUrl}');
+      final handler = HostBackstage.page;
+      if (handler != null) {
+        final rendered = await _fetchViaBackstage(
+          handler,
+          analyzed,
+          uri: uri,
+          headers: headers,
+          source: source,
+        );
+        if (rendered != null) return rendered;
+      }
+      _log.fine('规则要求 WebView 渲染，但宿主未提供后台浏览器，已退回普通 HTTP 请求: ${analyzed.ruleUrl}');
     }
 
     Future<HttpResponse> send() {
@@ -2868,6 +2879,8 @@ class SourceFetchService {
     if (ua.isNotEmpty) {
       _net.guard.state.setUserAgent(finalUri.host, ua);
     }
+    // 与 CloudflareGuard.apply 一致：验证过的域名后续请求走同一浏览器传输层。
+    _net.guard.state.markBrowserTransport(finalUri.host);
     await persistCookies();
 
     if (refetchAfterSuccess) {
@@ -2922,6 +2935,60 @@ class SourceFetchService {
     } catch (e) {
       _log.info('验证后重抓失败，使用浏览器结果：$e');
       return '';
+    }
+  }
+
+  /// 对齐原版 `AnalyzeUrl.getStrResponseAwait` 的 `BackstageWebView` 分支。
+  ///
+  /// 返回 null 表示宿主没有后台浏览器或执行失败，由调用方退回普通 HTTP；
+  /// 成功时把浏览器 cookie / UA 回填内核，并把该域名标记为「浏览器传输层」，
+  /// 使同一书源后续的目录、正文、图片请求不再因指纹错配被反复挑战。
+  Future<HttpResponse?> _fetchViaBackstage(
+    BackstagePageHandler handler,
+    AnalyzedUrl analyzed, {
+    required Uri uri,
+    required Map<String, String> headers,
+    required BookSource? source,
+  }) async {
+    final method = analyzed.method.toUpperCase();
+    final isPost = method == 'POST';
+    final rawBody = isPost ? _postBody(analyzed) : null;
+    final postHeaders =
+        isPost ? _postHeaders(analyzed) : const <String, String>{};
+    final String? bodyText = switch (rawBody) {
+      final String s => s,
+      final List<int> bytes => utf8.decode(bytes, allowMalformed: true),
+      _ => null,
+    };
+    try {
+      final result = await handler(
+        BackstageRequest(
+          uri: uri,
+          method: method,
+          headers: <String, String>{...headers, ...postHeaders},
+          body: bodyText,
+          javaScript: analyzed.webJs,
+          sourceKey: source?.bookSourceUrl ?? '',
+        ),
+      );
+      if (result == null || result.html.trim().isEmpty) return null;
+      final finalUri = result.finalUrl ?? uri;
+      await importBrowserCookie(
+        finalUri.toString(),
+        result.cookie,
+        userAgent: result.userAgent,
+      );
+      _net.guard.state.markBrowserTransport(finalUri.host);
+      return HttpResponse(
+        statusCode: result.statusCode,
+        headers: const <String, List<String>>{},
+        bodyBytes: utf8.encode(result.html),
+        finalUri: finalUri,
+        charsetHint: 'utf-8',
+      );
+    } catch (e) {
+      _log.info('后台 WebView 渲染失败，退回普通 HTTP：${analyzed.ruleUrl} ($e)');
+      return null;
     }
   }
 

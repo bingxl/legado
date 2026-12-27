@@ -160,6 +160,19 @@ JS can return HTML fragments (e.g. `<a href="...">章名</a>`) which then contin
 3. Or automate via the WebSocket debug endpoint: `ws://<ip>:1235/bookSourceDebug` with message `{"key":"search keyword","tag":"<bookSourceUrl>"}` — requires Web 服务 enabled in settings.
 4. Check `java.log` output in the app logcat / debug panel.
 
+## Comment field discipline
+
+`bookSourceComment` is a one-line maintenance index, not a scratchpad or debug log. Keep only:
+
+- the site shape in one clause (e.g. `Next.js client-rendered`, `image source, banded`, `Cloudflare challenge`);
+- non-obvious gotchas the next maintainer must know (e.g. `page is 0-based`, `image host requires Referer`);
+- one status line (e.g. `full chain verified 2026-11`).
+
+Do **not** put debugging narratives, numbered fix logs, test-run transcripts, field/syntax tutorials,
+machine-specific environment notes, or AI commentary in it. Target ≤ 200 characters, `；`-separated.
+Long research notes (signing algorithms, decryption flows, reverse-engineering findings) belong in a
+`docs/` note or a `tmp/` scratch file — never inside the JSON.
+
 ## Repository references
 
 - Example working source: `shenqimanhua_source.json` (image/comic site: explore+search+bookInfo+toc via embedded JSON, content via `@js` img extraction).

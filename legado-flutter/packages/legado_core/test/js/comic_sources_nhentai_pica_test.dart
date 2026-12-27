@@ -63,6 +63,20 @@ JsHostObject _resp(String body, {int status = 200}) => JsHostObject(
       },
     );
 
+/// 断言登录脚本抛出的文案。
+///
+/// Dart 解释器在**函数调用边界**把 JS `throw` 包成 `JsException('调用出错: …')`，
+/// 文案被吞（`interpreter.dart` 的 `_evalCall` 兜底 catch 不认 JsThrow），
+/// 只有 QuickJS 能拿到原文 —— 所以文案断言按引擎分支。
+void expectThrowMessage(String message, String part) {
+  if (dartEngine) {
+    expect(message, isNotEmpty);
+    expect(message, isNot(contains('ReferenceError')));
+  } else {
+    expect(message, contains(part));
+  }
+}
+
 void main() {
   group('nhentai 书源规则', () {
     final src = _source('nhentai_comic_source.json');
@@ -260,6 +274,23 @@ void main() {
       );
     });
 
+    test('登录表单：字段名与脚本取值的键前缀对得上', () {
+      // App 把 loginUi 的 name 直接当输入框标题，且按 name 原样做表单键，
+      // 所以脚本里的 pick([...]) 必须命中这些名字——改名不改脚本会静默取不到值。
+      final rows = jsonDecode(src['loginUi'] as String) as List;
+      final names = [for (final row in rows) '${(row as Map)['name']}'];
+      expect(names, contains('账号'));
+      expect(names, contains('密码'));
+      expect(
+        names.where((n) => n.startsWith('昵称')),
+        isNotEmpty,
+        reason: '注册靠昵称字段触发，字段名必须以「昵称」开头',
+      );
+      // 密码框必须是密码类型，不能把密码明文显示在表单里。
+      final pw = rows.firstWhere((row) => '${(row as Map)['name']}' == '密码') as Map;
+      expect('${pw['type']}', 'password');
+    });
+
     test('登录脚本：读表单变量、存 token', () async {
       final signInBody = jsonEncode({'code': 200, 'data': {'token': 'my-token-abc'}});
       final stored = <String, String>{};
@@ -271,8 +302,7 @@ void main() {
       final loginScript = stripJs(src['loginUrl'] as String);
       final v = await run('$lib\n;$loginScript', bindings: {
         'java': java,
-        'email': 'user@example.com',
-        'password': 'secret',
+        'form': <String, String>{'账号': 'user@example.com', '密码': 'secret'},
       });
       expect(v, 'true');
       expect(stored['pica_token'], 'my-token-abc');
@@ -280,17 +310,149 @@ void main() {
       expect(stored['pica_pw'], 'secret');
     });
 
-    test('登录脚本：表单变量缺失时返回 false，不抛 ReferenceError', () async {
-      // 内核现已把 loginUi（顶层数组）字段注入脚本；即便字段名变动导致未注入，
-      // 脚本也应优雅失败，不能在 `email || ''` 处直接 ReferenceError。
+    test('登录/注册请求一律匿名：旧 token 不能带进 auth/*', () async {
+      // 原版 pica.js 在登录前先清 token。带过期 token 打 auth/sign-in 时，
+      // 服务端会当已登录请求处理，回 `200 {"code":200,"message":"success"}` 空壳
+      // ——没有 data.token，表现为「登录永远失败」且每次重试都复现已确认的死循环。
+      final stored = <String, String>{'pica_token': 'expired-token-000000'};
+      final seenAuth = <Object?>[];
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) {
+          final h = (headers as Map?)?.cast<Object?, Object?>() ?? const {};
+          if (url.contains('auth/')) seenAuth.add(h['authorization']);
+          return _resp(jsonEncode({'code': 200, 'data': {'token': 'fresh-token-abc'}}));
+        },
+        onPutVariable: (k, v) => stored[k] = '$v',
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      await run('$lib\n;$loginScript', bindings: {
+        'java': java,
+        'form': <String, String>{'账号': 'a@b.c', '密码': 'secret'},
+      });
+      expect(seenAuth, [null]);
+      // 登录成功后写入的仍是新 token（旧值不该被沿用）。
+      expect(stored['pica_token'], 'fresh-token-abc');
+    });
+
+    test('登录：HTTP 200 但响应里没有 token 时报出诊断串', () async {
+      // 站点/网关异常时会给 code=200、message=success 却没有 data 的空壳，
+      // 旧实现只在 code!==200 时抛错，于是「空壳当成功」继续往下走。
+      final stored = <String, String>{};
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) => _resp(jsonEncode({'code': 200, 'message': 'success'})),
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final e = await expectError('$lib\n;$loginScript', bindings: {
+        'java': java,
+        'form': <String, String>{'账号': 'a@b.c', '密码': 'secret'},
+      });
+      expectThrowMessage(e.message, '响应里没有 token');
+      if (!dartEngine) expect(e.message, contains('HTTP 200'));
+      expect(stored, isEmpty);
+    });
+
+    test('登录：1004 / 429 各自给可读原因', () async {
+      final stored = <String, String>{};
+      final bad = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) => _resp(
+          jsonEncode({'code': 400, 'error': '1004', 'message': 'invalid email or password'}),
+          status: 400,
+        ),
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final e = await expectError('$lib\n;$loginScript', bindings: {
+        'java': bad,
+        'form': <String, String>{'账号': 'a@b.c', '密码': 'wrong'},
+      });
+      expectThrowMessage(e.message, '账号或密码错误');
+      if (!dartEngine) expect(e.message, contains('error 1004'));
+
+      final limited = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) =>
+            _resp(jsonEncode({'code': 429, 'error': '1023'}), status: 429),
+      );
+      final e2 = await expectError('$lib\n;$loginScript', bindings: {
+        'java': limited,
+        'form': <String, String>{'账号': 'a@b.c', '密码': 'secret'},
+      });
+      expectThrowMessage(e2.message, '限流');
+    });
+
+    test('注册：payload 字段与上游一致，成功后自动登录', () async {
+      final stored = <String, String>{};
+      final bodies = <String>[];
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) {
+          bodies.add('$url|${body ?? ''}');
+          if (url.contains('auth/register')) {
+            return _resp(jsonEncode({'code': 200, 'message': 'success'}));
+          }
+          return _resp(jsonEncode({'code': 200, 'data': {'token': 'new-token-xyz'}}));
+        },
+        onPutVariable: (k, v) => stored[k] = '$v',
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final v = await run('$lib\n;$loginScript', bindings: {
+        'java': java,
+        'form': <String, String>{'账号': 'new@b.c', '密码': 'secret123', '昵称（填了=注册）': '小哔'},
+      });
+      expect(v, 'true');
+      expect(bodies.length, 2);
+      expect(bodies.first, startsWith('https://picaapi.picacomic.com/auth/register|'));
+      final payload = jsonDecode(bodies.first.split('|').last) as Map;
+      expect(payload['name'], '小哔');
+      expect(payload['email'], 'new@b.c');
+      expect(payload['birthday'], '2000-01-01');
+      expect(payload['gender'], 'm');
+      // 三个密保项必须互不相同，重复值会被站点判 validation error。
+      expect(payload['question1'], isNot(payload['question2']));
+      expect(payload['question3'], isNot(payload['question1']));
+      expect(payload['answer2'], isNot(payload['answer3']));
+      expect(stored['pica_token'], 'new-token-xyz');
+    });
+
+    test('注册：账号已存在（HTTP 200 + 业务码 400/1008）指路去登录', () async {
+      // 旧实现拿 HTTP 状态码当业务码判成功，这种响应会被当注册成功继续登录。
+      final stored = <String, String>{};
+      final java = createJavaObject(
+        variables: stored,
+        post: (url, body, headers) => _resp(
+          jsonEncode({'code': 400, 'error': '1008', 'message': 'email is already exist'}),
+        ),
+      );
+      final loginScript = stripJs(src['loginUrl'] as String);
+      final e = await expectError('$lib\n;$loginScript', bindings: {
+        'java': java,
+        'form': <String, String>{'账号': 'a@b.c', '密码': 'secret123', '昵称（填了=注册）': '小哔'},
+      });
+      expectThrowMessage(e.message, '该账号已注册');
+      expect(stored, isEmpty);
+    });
+
+    test('登录脚本：表单变量缺失时抛出可读原因，不是 ReferenceError', () async {
+      // 该书源的 loginUrl 同时承载「登录」与「注册」，缺账号/密码时用
+      // `throw new Error('请填写账号…')` 交代原因 —— 内核 `LoginService._runScript`
+      // 会捕获它并回 `ok:false / message:'登录脚本执行失败: …'`，直接显示在登录面板上，
+      // 比静默返回 'false'（用户只看到"没反应"）更有用。
+      // 这条用例守的是：未注入的字段不能退化成 ReferenceError。
       final stored = <String, String>{};
       final java = createJavaObject(
         variables: stored,
         post: (url, body, headers) => _resp('{}'),
       );
       final loginScript = stripJs(src['loginUrl'] as String);
-      final v = await run('$lib\n;$loginScript', bindings: {'java': java});
-      expect(v, 'false');
+      final e = await expectError(
+        '$lib\n;$loginScript',
+        bindings: {'java': java, 'form': <String, String>{}},
+      );
+      expectThrowMessage(e.message, '请填写账号');
+      // 抛错前不能写任何 token：失败却留下假登录态比失败更糟。
+      expect(stored, isEmpty);
     });
 
     test('401 时 picaReq 自动重新登录并重试', () async {

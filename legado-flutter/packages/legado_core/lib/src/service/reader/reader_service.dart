@@ -72,6 +72,15 @@ class ReaderService {
   int get _autoCacheExpireDays =>
       int.tryParse(_settings?.value('cache.expireDays') ?? '2') ?? 2;
 
+  /// 下载时先读缓存（`cache.downloadReadCache`，默认开）。
+  ///
+  /// 开：缓存任务命中有效缓存就不再联网，只补齐缺的图片 —— 对齐原版
+  /// `CacheBookModel.download` 里 `BookHelp.hasContent` 那个分支。
+  /// 关：一律重抓（书源修了正文、缓存里是防爬占位页时用；「全部重新缓存」
+  /// 入口也会显式要求重抓，不看这个开关）。
+  bool get downloadReadCache =>
+      (_settings?.value('cache.downloadReadCache') ?? 'true') == 'true';
+
   /// 替换净化（正文与标题都过一遍，口径与网络书一致）。
   late final ReplacementProcessor _replacer =
       ReplacementProcessor(_daos.replaceRule);
@@ -574,6 +583,36 @@ class ReaderService {
   /// 预取队列（key 是 bookUrl）；同一本书串行抓，不并发打源。
   final Map<String, List<int>> _prefetchQueue = <String, List<int>>{};
   final Set<String> _prefetchRunning = <String>{};
+
+  /// 单章失败重试次数与间隔（原版 `CacheBook`：`errorDownloadMap < 3` + 1 秒）。
+  static const int _prefetchRetries = 3;
+  static const Duration _prefetchRetryDelay = Duration(seconds: 1);
+
+  /// 本轮预取的成败计数，供通知栏汇总（全部空闲后归零，即「一轮」＝一次连续预取）。
+  int _prefetchDone = 0;
+  int _prefetchFailed = 0;
+
+  /// 通知栏进度：正在下载的预取数（每本书一个串行 worker）。
+  int get prefetchOnDownload => _prefetchRunning.length;
+
+  /// 通知栏进度：排队中的预取数。
+  int get prefetchWaiting =>
+      _prefetchQueue.values.fold<int>(0, (sum, queue) => sum + queue.length);
+
+  int get prefetchDone => _prefetchDone;
+  int get prefetchFailed => _prefetchFailed;
+  bool get prefetchActive => _prefetchRunning.isNotEmpty || _prefetchQueue.isNotEmpty;
+
+  /// 清空所有排队中的预取（通知栏「取消」/ `Cache.CancelAll`）。
+  ///
+  /// 正在等网络的那一章没法中断（HTTP 层没有把取消令牌传下去），抓完仍会写
+  /// 缓存，但不会再排后续章节 —— 与原版 `CacheBookModel.stop()` 的观感一致。
+  void cancelPrefetch() {
+    _prefetchQueue.clear();
+    _prefetchDone = 0;
+    _prefetchFailed = 0;
+  }
+
   /// 上次执行过期扫描的时间。过期判据已落在每一行的 expires_at 上，
   /// 不再依赖「设置里的天数变了才重扫」；这里只做节流，避免每翻一章
   /// 都全表扫一遍。启动时用 force 绕过节流。
@@ -584,6 +623,8 @@ class ReaderService {
   Future<void> close() async {
     _closed = true;
     _prefetchQueue.clear();
+    _prefetchDone = 0;
+    _prefetchFailed = 0;
   }
 
   /// 命中条件：同序号同 URL 且正文非空。目录改版后章节换地址时，
@@ -766,7 +807,10 @@ class ReaderService {
     unawaited(_runPrefetch(book));
   }
 
-  /// 预取 worker：单书串行，命中缓存就跳过；单章失败不重试（下次阅读会再排）。
+  /// 预取 worker：单书串行，命中缓存就跳过。
+  ///
+  /// 失败按原版重试：单章最多抓 [_prefetchRetries] 次、每次间隔 1 秒；仍失败
+  /// 只记一次失败，下次阅读重新排队（原版 `downloadFailChapters` 语义）。
   Future<void> _runPrefetch(Book book) async {
     final key = book.bookUrl;
     _prefetchRunning.add(key);
@@ -776,21 +820,36 @@ class ReaderService {
         final queue = _prefetchQueue[key];
         if (queue == null || queue.isEmpty) break;
         final index = queue.removeAt(0);
-        try {
-          final chapter = _daos.chapter.getChapter(key, index);
-          if (chapter == null || chapter.isVolume) continue;
-          if (_cacheHit(book, chapter) != null) continue;
-          final (html, images, title) = await _contentOf(book, chapter);
-          _autoCacheChapter(_idOfBook(book), book, chapter, html, images, title);
-        } on Object {
-          // 单章失败继续下一章；原版也是重试 3 次后放弃。
-          // 库已关闭/模块已卸载时这里也会抛，直接退出循环。
-          if (_closed) break;
+        final chapter = _daos.chapter.getChapter(key, index);
+        if (chapter == null || chapter.isVolume) continue;
+        if (_cacheHit(book, chapter) != null) continue;
+        var attempt = 0;
+        while (true) {
+          try {
+            final (html, images, title) = await _contentOf(book, chapter);
+            _autoCacheChapter(_idOfBook(book), book, chapter, html, images, title);
+            _prefetchDone++;
+            break;
+          } on Object {
+            // 库已关闭/模块已卸载：直接放弃这一章，外层循环也会退出。
+            if (_closed) break;
+            attempt++;
+            if (attempt >= _prefetchRetries) {
+              _prefetchFailed++;
+              break;
+            }
+            await Future<void>.delayed(_prefetchRetryDelay);
+          }
         }
       }
     } finally {
       _prefetchRunning.remove(key);
       _prefetchQueue.remove(key);
+      // 整轮结束（没有排队、也没有在下的）才清零，避免中途把计数冲掉。
+      if (!prefetchActive) {
+        _prefetchDone = 0;
+        _prefetchFailed = 0;
+      }
     }
   }
 

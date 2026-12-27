@@ -19,6 +19,7 @@ import 'package:http/io_client.dart';
 import 'package:logging/logging.dart';
 
 import 'charset.dart' as charset_utils;
+import 'backstage.dart';
 import 'cloudflare.dart';
 import 'cookie_store.dart';
 import 'rate_limiter.dart';
@@ -536,13 +537,35 @@ class LegadoHttpClient {
         );
       }
 
-      final raw = await _perform(
-        uri: uri,
-        method: method,
-        headers: prepared,
-        body: body,
-        timeout: effectiveTimeout,
-      );
+      // 已由浏览器验证过的域名继续走同一浏览器传输层，避免 cf_clearance
+      // 回到 Dart HttpClient 后因 TLS / HTTP2 指纹不匹配而再次被挑战。
+      // 宿主未注册后台浏览器或传输失败时透明回退普通 HTTP。
+      final transport = guard.state.usesBrowserTransport(uri.host)
+          ? HostBackstage.transport
+          : null;
+      final raw = transport == null
+          ? await _perform(
+              uri: uri,
+              method: method,
+              headers: prepared,
+              body: body,
+              timeout: effectiveTimeout,
+            )
+          : await _performViaBrowser(
+                transport,
+                uri: uri,
+                method: method,
+                headers: prepared,
+                body: body,
+                timeout: effectiveTimeout,
+              ) ??
+              await _perform(
+                uri: uri,
+                method: method,
+                headers: prepared,
+                body: body,
+                timeout: effectiveTimeout,
+              );
 
       // cookie 逐跳落地：302 上带的 Set-Cookie 不能丢。
       final setCookies = raw.headers['set-cookie'];
@@ -633,6 +656,44 @@ class LegadoHttpClient {
       }
 
       return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+    }
+  }
+
+  /// 通过宿主后台浏览器的网络栈发一跳（统一 TLS / HTTP2 / Client Hints 指纹）。
+  ///
+  /// 返回 null 表示不可用或失败，由调用方回退 [_perform]；不抛异常，
+  /// 保证「新增能力不会让原本能跑的请求挂掉」。
+  Future<_RawResponse?> _performViaBrowser(
+    BackstageTransportHandler transport, {
+    required Uri uri,
+    required String method,
+    required Map<String, String> headers,
+    required List<int>? body,
+    required Duration timeout,
+  }) async {
+    try {
+      final result = await transport(
+        BackstageTransportRequest(
+          uri: uri,
+          method: method,
+          headers: headers,
+          body: body,
+          timeout: timeout,
+        ),
+      ).timeout(timeout);
+      if (result == null) return null;
+      if (result.cookie.trim().isNotEmpty) {
+        store.importCookieHeader(result.finalUri, result.cookie, path: '/');
+      }
+      if (result.userAgent.trim().isNotEmpty) {
+        guard.state.setUserAgent(result.finalUri.host, result.userAgent);
+      }
+      return _RawResponse(result.statusCode, result.headers, result.bodyBytes);
+    } catch (e) {
+      if (logging) {
+        _log.info('浏览器传输层失败，回退普通 HTTP：${sanitizeUri(uri)} ($e)');
+      }
+      return null;
     }
   }
 
