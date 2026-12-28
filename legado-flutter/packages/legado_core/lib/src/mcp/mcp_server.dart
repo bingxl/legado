@@ -44,13 +44,33 @@ class McpServerStatus {
 /// POST /mcp（JSON 或 SSE 响应、Mcp-Session-Id）、DELETE /mcp（结束会话）、
 /// 其余路径/方法返回 404/405；不实现 GET SSE 长连接（客户端初始化与调用均走 POST）。
 class McpHttpServer {
-  McpHttpServer({required McpProtocol protocol}) : _protocol = protocol;
+  McpHttpServer({
+    required McpProtocol protocol,
+    Duration sessionTtl = const Duration(minutes: 30),
+    int maxSessions = 256,
+    DateTime Function()? clock,
+  })  : _protocol = protocol,
+        _sessionTtl = sessionTtl,
+        _maxSessions = maxSessions < 1 ? 1 : maxSessions,
+        _now = clock ?? DateTime.now;
 
   final McpProtocol _protocol;
+  final Duration _sessionTtl;
+  final int _maxSessions;
+  final DateTime Function() _now;
   HttpServer? _server;
   String _token = '';
   String? _lastError;
-  final Set<String> _sessions = <String>{};
+
+  /// 会话 ID → 最近一次活动时间。无状态请求（未带 Mcp-Session-Id）也会被分配
+  /// 会话，因此必须按 TTL 过期与容量上限淘汰，避免长期运行后无限增长。
+  final Map<String, DateTime> _sessions = <String, DateTime>{};
+
+  /// 当前存活会话数（供测试观察淘汰行为）。
+  int get sessionCount {
+    _pruneExpiredSessions();
+    return _sessions.length;
+  }
 
   bool get isRunning => _server != null;
 
@@ -135,7 +155,7 @@ class McpHttpServer {
         return;
       }
       final sessionHeader = request.headers.value('mcp-session-id');
-      if (sessionHeader != null && !_sessions.contains(sessionHeader)) {
+      if (sessionHeader != null && !_touchSession(sessionHeader)) {
         await _respond(request, 404, jsonEncode(<String, Object?>{
           'error': 'unknown Mcp-Session-Id',
         }));
@@ -236,10 +256,45 @@ class McpHttpServer {
     await request.response.close();
   }
 
+  bool _touchSession(String id) {
+    final now = _now();
+    final lastSeen = _sessions[id];
+    if (lastSeen == null) return false;
+    if (now.difference(lastSeen) > _sessionTtl) {
+      _sessions.remove(id);
+      return false;
+    }
+    _sessions[id] = now;
+    return true;
+  }
+
+  void _pruneExpiredSessions() {
+    final cutoff = _now().subtract(_sessionTtl);
+    _sessions.removeWhere((_, lastSeen) => lastSeen.isBefore(cutoff));
+  }
+
+  /// 淘汰最久未活动的会话，直到能再容纳一个新会话。
+  void _evictOverflow() {
+    while (_sessions.length >= _maxSessions) {
+      String? oldestId;
+      DateTime? oldest;
+      _sessions.forEach((id, seen) {
+        if (oldest == null || seen.isBefore(oldest!)) {
+          oldest = seen;
+          oldestId = id;
+        }
+      });
+      if (oldestId == null) break;
+      _sessions.remove(oldestId);
+    }
+  }
+
   String _newSession() {
+    _pruneExpiredSessions();
+    _evictOverflow();
     final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
     final id = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    _sessions.add(id);
+    _sessions[id] = _now();
     return id;
   }
 

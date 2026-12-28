@@ -5,6 +5,7 @@ local.properties
 /build
 .externalNativeBuild
 /tmp
+/legado-flutter/tmp
 node_modules/
 package-lock.json
 .idea/

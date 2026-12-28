@@ -133,9 +133,30 @@ class McpProtocol {
       throw _RpcError(-32602, 'Unknown tool: $name');
     }
     final rawArgs = args['arguments'];
+    if (rawArgs != null && rawArgs is! Map) {
+      throw _RpcError(-32602, 'Invalid params: arguments 必须是 JSON 对象');
+    }
     final callArgs = rawArgs is Map
         ? Map<String, Object?>.from(rawArgs)
         : <String, Object?>{};
+
+    // MCP 规范：缺少必填参数属于参数错误，应在工具执行前返回 JSON-RPC -32602，
+    // 而不是把 null 摊平给内核后得到含混的业务错误（如「书源不存在 0」）。
+    final required = tool.inputSchema['required'];
+    if (required is List) {
+      final missing = <String>[
+        for (final key in required)
+          if (key is String &&
+              (!callArgs.containsKey(key) || callArgs[key] == null))
+            key,
+      ];
+      if (missing.isNotEmpty) {
+        throw _RpcError(
+          -32602,
+          'Invalid params: 工具 $name 缺少必填参数: ${missing.join(', ')}',
+        );
+      }
+    }
 
     try {
       final result = await tool.handler(callArgs);

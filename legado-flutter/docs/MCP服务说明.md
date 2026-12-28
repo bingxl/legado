@@ -12,7 +12,8 @@
 | 鉴权 | `mcp.token` 留空时首次启用自动生成随机 48 位 hex 并落库；客户端须带 `Authorization: Bearer <令牌>`（或 `X-Legado-Token`） |
 | 代理隔离 | `ProxyRegistry.findProxyFor` 对回环地址一律 `DIRECT`，避免系统代理劫持本地 MCP |
 | 协议 | MCP 2025-06-18 Streamable HTTP 子集：`POST /mcp`（JSON 或 SSE 响应、`Mcp-Session-Id`）、`DELETE /mcp`（结束会话）、`initialize` / `ping` / `tools/list` / `tools/call` / `notifications/*` / `resources/list` / `prompts/list` |
-| 错误语义 | JSON-RPC 错误用于协议层；工具执行异常返回 `isError: true` 的文本结果，不中断会话 |
+| 会话 | `initialize` 分配 `Mcp-Session-Id`；空闲超过 30 分钟过期，活跃请求自动续期；最多保留 256 个会话，超限淘汰最久未活动者；`DELETE /mcp` 主动结束。未带会话头的无状态请求会分配新会话，同样受 TTL 与上限约束 |
+| 错误语义 | 协议错误走 JSON-RPC error：未知方法 `-32601`、未知工具 `-32602`、`tools/call` 缺少 `inputSchema.required` 必填参数或 `arguments` 非对象 `-32602`、非法 JSON `-32700`；工具执行异常返回 `isError: true` 的文本结果，不中断会话 |
 
 ### 客户端配置示例
 

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:legado_core/legado_core.dart';
 import 'package:legado_core/src/mcp/mcp_protocol.dart';
+import 'package:legado_core/src/mcp/mcp_server.dart';
 import 'package:legado_core/src/mcp/mcp_tools.dart';
 import 'package:test/test.dart';
 
@@ -76,6 +77,53 @@ void main() {
       expect(res.result['isError'], isNull);
       final text = (res.result['content'] as List).first['text'] as String;
       expect(text, 'hello');
+    });
+
+    test('tools/call 缺少必填参数返回 JSON-RPC -32602，不落到内核业务错误', () async {
+      final missing = (await protocol.handle({
+        'jsonrpc': '2.0',
+        'id': 50,
+        'method': 'tools/call',
+        'params': {'name': 'source_get', 'arguments': {}},
+      }))!;
+      expect(missing.containsKey('result'), isFalse);
+      expect(missing.error['code'], -32602);
+      expect(missing.error['message'] as String, contains('source_get'));
+      expect(missing.error['message'] as String, contains('id'));
+
+      // 显式传 null 也按缺失处理。
+      final nullValue = (await protocol.handle({
+        'jsonrpc': '2.0',
+        'id': 51,
+        'method': 'tools/call',
+        'params': {
+          'name': 'source_get',
+          'arguments': {'id': null},
+        },
+      }))!;
+      expect(nullValue.error['code'], -32602);
+      expect(nullValue.error['message'] as String, contains('id'));
+
+      // 多个必填参数全部列出。
+      final multi = (await protocol.handle({
+        'jsonrpc': '2.0',
+        'id': 52,
+        'method': 'tools/call',
+        'params': {'name': 'source_debug_run', 'arguments': {}},
+      }))!;
+      expect(multi.error['code'], -32602);
+      expect(multi.error['message'] as String, contains('source_id'));
+      expect(multi.error['message'] as String, contains('key'));
+
+      // arguments 不是对象属于协议参数错误。
+      final notObject = (await protocol.handle({
+        'jsonrpc': '2.0',
+        'id': 53,
+        'method': 'tools/call',
+        'params': {'name': 'read_aloud_status', 'arguments': 'oops'},
+      }))!;
+      expect(notObject.error['code'], -32602);
+      expect(notObject.error['message'] as String, contains('arguments'));
     });
 
     test('工具业务异常转为 isError=true，而不是 JSON-RPC error', () async {
@@ -328,6 +376,111 @@ void main() {
       final stopped = await LegadoCore.instance.call('Mcp.Stop') as Map;
       expect(stopped['running'], false);
       expect((await status())['url'], '');
+    });
+  });
+
+  group('MCP 会话生命周期', () {
+    late McpHttpServer server;
+    late HttpClient http;
+    late DateTime now;
+    late int port;
+
+    setUp(() async {
+      now = DateTime.utc(2026, 1, 1);
+      http = HttpClient();
+      final registry = Registry()
+        ..method('System.Info', (args) async => {'version': 'test'});
+      server = McpHttpServer(
+        protocol: McpProtocol(
+          tools: buildMcpTools(
+            registry: registry,
+            host: McpHostRegistry.instance,
+          ),
+        ),
+        sessionTtl: const Duration(minutes: 5),
+        maxSessions: 2,
+        clock: () => now,
+      );
+      final started = await server.start(port: 0, token: '');
+      expect(started.running, true);
+      port = started.port;
+    });
+
+    tearDown(() async {
+      http.close();
+      await server.stop();
+    });
+
+    Future<_Resp> post(
+      Object body, {
+      String? sessionId,
+      bool delete = false,
+    }) async {
+      final uri = Uri.parse('http://127.0.0.1:$port/mcp');
+      final req = delete ? await http.deleteUrl(uri) : await http.postUrl(uri);
+      if (sessionId != null) req.headers.set('Mcp-Session-Id', sessionId);
+      if (!delete) {
+        req.headers.contentType = ContentType.json;
+        req.headers.set('Accept', 'application/json');
+        req.write(jsonEncode(body));
+      }
+      final res = await req.close();
+      final text = await utf8.decoder.bind(res).join();
+      return _Resp(
+        res.statusCode,
+        text,
+        res.headers.value('mcp-session-id'),
+        res.headers.contentType?.mimeType,
+      );
+    }
+
+    Future<_Resp> initialize() => post({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'initialize',
+          'params': {'protocolVersion': kMcpProtocolVersion},
+        });
+
+    Future<_Resp> ping(String? sessionId) => post({
+          'jsonrpc': '2.0',
+          'id': 2,
+          'method': 'ping',
+        }, sessionId: sessionId);
+
+    test('会话按 TTL 过期，活跃请求会续期', () async {
+      final init = await initialize();
+      final sid = init.sessionId!;
+      expect(server.sessionCount, 1);
+
+      now = now.add(const Duration(minutes: 4));
+      expect((await ping(sid)).status, 200);
+      now = now.add(const Duration(minutes: 4));
+      expect((await ping(sid)).status, 200, reason: '距上次活动 4 分钟，应续期');
+
+      now = now.add(const Duration(minutes: 5, seconds: 1));
+      final expired = await ping(sid);
+      expect(expired.status, 404);
+      expect(server.sessionCount, 0);
+    });
+
+    test('会话数受上限约束，淘汰最久未活动者', () async {
+      final s1 = (await initialize()).sessionId!;
+      now = now.add(const Duration(seconds: 1));
+      final s2 = (await initialize()).sessionId!;
+      now = now.add(const Duration(seconds: 1));
+      final s3 = (await initialize()).sessionId!;
+      expect(server.sessionCount, 2);
+      expect((await ping(s1)).status, 404, reason: '最旧会话应被淘汰');
+      expect((await ping(s2)).status, 200);
+      expect((await ping(s3)).status, 200);
+
+      // 不带会话头的无状态请求也会分配会话；同样受上限约束，不会无限累积。
+      for (var i = 0; i < 5; i++) {
+        final res = await ping(null);
+        expect(res.status, 200);
+        expect(res.sessionId, isNotEmpty);
+        expect(server.sessionCount, lessThanOrEqualTo(2));
+      }
     });
   });
 }
