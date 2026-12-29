@@ -41,9 +41,23 @@ dev_dependencies:
 # 等本机 NDK 齐了（或改用 flutter 官方 ci 镜像）可以删掉这条 override。
 dependency_overrides:
   path_provider_android: 2.2.23
+  # flutter_tts 4.2.5（pub 最新）的 android/build.gradle 仍 apply KGP（kotlin-android），
+  # AGP 9 开启 Built-in Kotlin 后不能与 KGP 共存。用 third_party/flutter_tts 的
+  # vendored fork：仅删 KGP 相关配置并改用 kotlin.compilerOptions，Dart/Android/Windows
+  # 源码与上游 4.2.5 一致。上游迁移后删掉本条即可。
+  flutter_tts:
+    path: ../third_party/flutter_tts
 
 flutter:
   uses-material-design: true
+  # 视频播放页（WebView + hls.js）：由 App 在启动时注册到内核回环服务的
+  # /player/... 同源静态路由，避免 file:// 与 WebView2 资产路径差异。
+  assets:
+    - assets/video_player/player.html
+    - assets/video_player/player.css
+    - assets/video_player/player.js
+    - assets/video_player/hls.min.js
+    - assets/video_player/HLS.LICENSE
   # Windows 默认字体的中文回退（宋体）观感差，内置 MiSans 统一全平台字形。
   # 字重由 Skia 合成，只带 Regular 一份即可，避免 APK/安装包膨胀。
   fonts:

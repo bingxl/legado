@@ -370,6 +370,11 @@ class _ExplorePageState extends State<ExplorePage> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.video_library_outlined),
+            tooltip: '视频发现',
+            onPressed: () => Navigator.pushNamed(context, RouteNames.videoExplore),
+          ),
           PopupMenuButton<String>(
             tooltip: '分组',
             icon: const Icon(Icons.workspaces_outlined),

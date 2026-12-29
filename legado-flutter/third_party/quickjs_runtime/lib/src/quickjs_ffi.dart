@@ -42,6 +42,13 @@ String _resolveLibraryPath() {
   if (envOverride != null && envOverride.isNotEmpty) return envOverride;
 
   final candidates = <String>[
+    // On Windows the native-assets hook produces `quickjs_bridge.dll` under
+    // `.dart_tool/lib/`. When `dart test` cannot resolve the CodeAsset (the
+    // test kernel lives in a temp directory), the @Native lookup fails and
+    // QuickjsFfi falls back to DynamicLibrary.open(libraryPath). Look for
+    // that DLL from the working directory upwards so tests run from the
+    // workspace root, a package directory or an app directory all work.
+    if (Platform.isWindows) ..._windowsHookDllPaths(),
     ...?_packageCheckoutPaths(),
     Platform.script.resolve('native/quickjs/libquickjs_bridge.so').toFilePath(),
     '${Directory.current.path}/native/quickjs/libquickjs_bridge.so',
@@ -50,6 +57,21 @@ String _resolveLibraryPath() {
     if (File(candidate).existsSync()) return candidate;
   }
   return candidates.first;
+}
+
+/// Windows native-assets hook output, searched from the working directory
+/// up to the filesystem root (pub workspaces keep it in the workspace root's
+/// `.dart_tool/lib/`, but tests may run from a nested package directory).
+List<String> _windowsHookDllPaths() {
+  var dir = Directory.current;
+  final paths = <String>[];
+  while (true) {
+    paths.add('${dir.path}/.dart_tool/lib/quickjs_bridge.dll');
+    final parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  return paths;
 }
 
 /// Paths to this package's own checkout(s) from `.dart_tool/package_config.json`,

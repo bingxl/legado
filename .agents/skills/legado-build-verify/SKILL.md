@@ -81,7 +81,12 @@ description: legado Flutter 版（纯 Dart 内核 legado_core + Flutter app）�
 | 现象 | 根因 | 处理 |
 | --- | --- | --- |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | 新包 versionCode ≤ 设备上的 | `--build-number=<当前+1>` |
-| `Inconsistent JVM-target compatibility` | 字节码目标被抬到 25 | 在 `android/app/build.gradle.kts` 钉 `jvmTarget = JVM_17`（D8/AGP 8.x 不认 class 69） |
+| `Inconsistent JVM-target compatibility` | 字节码目标被抬到 25 | 在 `android/app/build.gradle.kts` 钉 `jvmTarget = JVM_17`（D8 不认 class 69） |
+| `Gradle version (9.2.1) is lower than Flutter's minimum supported version of 9.3.1` | Flutter 升到 3.50 后 Flutter Gradle Plugin 在应用阶段校验依赖下限，wrapper 仍是旧版 | 升 wrapper 到 9.5.0 + `settings.gradle.kts` 的 AGP 到 9.3.1（Flutter 模板组合）；**不要**用 `--android-skip-build-dependency-validation` 绕过，AGP 8.13.2 会在下一关（要求 ≥ 9.1.1）继续炸 |
+| `Failed to find Build Tools revision 36.0.0` | AGP 9.3.1 / 插件子项目（`android_file_picker` 等）解析的 build-tools 版本没装 | `sdkmanager --install "build-tools;36.0.0"`；同时确认 `platforms/android-36` 存在 |
+| `WARNING: ... applies the Kotlin Gradle Plugin` / 内置 Kotlin 下 `kotlin-android` 报错 | app 或某插件仍 apply KGP，与 `android.builtInKotlin=true` 不兼容 | app 删 `kotlin-android` 与 settings 里的 KGP 声明；插件未迁移就 vendor 到 `legado-flutter/third_party/`（示例 `third_party/flutter_tts`）只改其 `android/build.gradle`，`app/pubspec.yaml` 用 `dependency_overrides` 指向本地 |
+| `assembleDebug` 十几分钟无输出，Maven Central 只有 ~50 KB/s | 工程 `build.gradle.kts` 的 `google()/mavenCentral()` 因 `PREFER_PROJECT` 优先于 `~/.gradle/init.gradle` 的国内镜像 | init 脚本设 `dependencyResolutionManagement.repositoriesMode = PREFER_SETTINGS` 强制走 settings 层镜像；别把镜像 URL 写进仓库 |
+| `JsEngineUnavailable: ... Failed to load dynamic library '.../libquickjs_bridge.so'`，core `test/js/*` 成片红 | Dart 升级后 `dart test` 解析不到 native-assets 的 CodeAsset，`QuickjsFfi` 回落到 `DynamicLibrary.open(libraryPath)`，而 Windows 的 hook 产物是 `.dart_tool/lib/quickjs_bridge.dll` | 已在 `third_party/quickjs_runtime/lib/src/quickjs_ffi.dart` 的 `_resolveLibraryPath()` 加 Windows 向上查找 `.dart_tool/lib/quickjs_bridge.dll`；临时验证可设 `JSR_QUICKJS_LIB=<dll 绝对路径>` |
 | Gradle 反复重建 daemon / 两套 JDK 25 打架 | toolchain criteria 未钉 vendor | `gradle/gradle-daemon-jvm.properties` 保持 `toolchainVersion=25` + `toolchainVendor=ORACLE`；**不要**在 `gradle.properties` 写 `org.gradle.java.home` |
 | Android Studio 里构建失败但命令行正常 | IDE 的 Gradle JDK 覆盖了 criteria | `Settings > Build > Build Tools > Gradle > Gradle JDK` 选同一个 JDK 25 |
 | `Proxy failed to establish tunnel (502)` | pub.dev 连不上 | `PUB_HOSTED_URL=https://pub.flutter-io.cn` |

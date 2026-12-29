@@ -20,7 +20,7 @@ import 'dart:io';
 class Cookie {
   Cookie({
     required this.name,
-    required this.value,
+    required String value,
     required this.domain,
     this.hostOnly = false,
     this.path = '/',
@@ -30,7 +30,8 @@ class Cookie {
     this.httpOnly = false,
     this.sameSite,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+  })  : value = _unquote(value),
+        createdAt = createdAt ?? DateTime.now();
 
   /// cookie 名。
   final String name;

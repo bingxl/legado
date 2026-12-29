@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/bridge/legado_client.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/router/book_detail_route.dart';
+import '../../core/router/routes.dart';
 import '../../core/widgets/book_cover.dart';
 import '../settings/settings_models.dart';
 import '../settings/settings_store.dart';
@@ -424,6 +425,15 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: '搜索视频',
+            icon: const Icon(Icons.video_library_outlined),
+            onPressed: () => Navigator.pushNamed(
+              context,
+              RouteNames.videoSearch,
+              arguments: <String, Object?>{'keyword': _ctrl.text.trim()},
+            ),
+          ),
           IconButton(
             tooltip: '搜索',
             icon: const Icon(Icons.search),

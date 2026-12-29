@@ -14,6 +14,7 @@ import '../service/source/source_module.dart';
 import '../service/setting/settings_module.dart';
 import '../service/shelf/shelf_module.dart';
 import '../service/tts/tts_module.dart';
+import '../service/video/video_module.dart';
 import '../service/webdav/webdav_module.dart';
 import '../store/store.dart';
 import 'system_module.dart';
@@ -45,4 +46,5 @@ List<CoreModule> buildModules() => [
   WebDAVModule(),
   ExportModule(),
   McpModule(),
+  VideoModule(),
 ];

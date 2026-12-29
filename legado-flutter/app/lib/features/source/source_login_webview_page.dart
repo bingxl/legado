@@ -6,31 +6,48 @@ import '../../core/bridge/legado_client.dart';
 import '../../core/webview/webview_bridge.dart';
 import 'source_api.dart';
 
-/// 书源网页登录页（`loginUrl` 是普通地址、需人工交互的 `page` 方式）。
+/// 网页登录完成后回导 cookie/UA 的回调（视频源登录页复用本页时传入）。
+typedef WebCookieImporter = Future<Map<String, dynamic>?> Function(
+  String cookie,
+  String userAgent,
+  List<Map<String, Object?>> jar,
+);
+
+/// 网页登录完成后回导 localStorage 凭证的回调。
+typedef WebTokenImporter = Future<void> Function(Map<String, String> tokens);
+
+/// 通用内置浏览器登录页（`loginUrl` 是普通地址、需人工交互的 `page` 方式）。
 ///
-/// 对齐原版 `WebViewLoginFragment`：用书源请求头加载登录页，用户自己登录，
+/// 对齐原版 `WebViewLoginFragment`：用源请求头加载登录页，用户自己登录，
 /// 点「完成」后重新加载一次，在加载完成的回调里读浏览器完整 cookie
 /// （[WebViewBridge.cookies] 走引擎原生 cookie store，含 HttpOnly）
 /// 连同 UA 一起交给内核，再关闭页面。
+///
+/// 默认回导到书源（[SourceApi]）；视频源登录页通过 [importCookies] /
+/// [importTokens] 传入自己的回导回调，其余行为（UA 不改写、结构化 jar、
+/// reload 兜底）完全共用。
 ///
 /// 引擎由 `flutter_inappwebview` 统一：Android = 系统 WebView，
 /// Windows = WebView2。桌面端因此不再需要「复制地址 + 粘贴请求头」兜底。
 class SourceLoginWebViewPage extends StatefulWidget {
   const SourceLoginWebViewPage({
     super.key,
-    required this.sourceId,
+    this.sourceId = 0,
     required this.sourceName,
     required this.loginUrl,
     required this.headers,
+    this.importCookies,
+    this.importTokens,
   });
 
+  /// 书源自增 id；视频源登录走 [importCookies] / [importTokens]，传 0 即可。
   final int sourceId;
   final String sourceName;
 
   /// `LoginService.login()` 返回的绝对地址（已相对地址补全）。
   final String loginUrl;
 
-  /// 书源 header + 粘贴的请求头（Referer 缺失时部分站点会 403）。
+  /// 源 header + 粘贴的请求头（Referer 缺失时部分站点会 403）。
   ///
   /// 已经过 `browserSafeHeaders` 过滤：`Cookie` 由浏览器自己的 jar 管，
   /// `User-Agent` **被剔除**（浏览器的 UA 必须与它的 Client Hints 一致，
@@ -40,6 +57,12 @@ class SourceLoginWebViewPage extends StatefulWidget {
   /// `Navigate` 不接受自定义请求头（inappwebview 当前映射如此），
   /// 桌面端这些头可能被忽略——登录页本身通常不依赖它们，影响有限。
   final Map<String, String> headers;
+
+  /// 自定义 cookie/UA 回导；为空时按 [sourceId] 调 `SourceLogin.ImportWebCookies`。
+  final WebCookieImporter? importCookies;
+
+  /// 自定义令牌回导；为空时按 [sourceId] 调 `SourceLogin.ImportWebTokens`。
+  final WebTokenImporter? importTokens;
 
   @override
   State<SourceLoginWebViewPage> createState() => _SourceLoginWebViewPageState();
@@ -159,16 +182,26 @@ class _SourceLoginWebViewPageState extends State<SourceLoginWebViewPage> {
     _finishing = true;
     Map<String, dynamic>? result;
     try {
-      result = await SourceApi.importWebCookies(
-        widget.sourceId,
-        cookie ?? '',
-        userAgent ?? '',
-        jar: jar,
-      );
+      result = widget.importCookies != null
+          ? await widget.importCookies!(
+              cookie ?? '',
+              userAgent ?? '',
+              jar,
+            )
+          : await SourceApi.importWebCookies(
+              widget.sourceId,
+              cookie ?? '',
+              userAgent ?? '',
+              jar: jar,
+            );
       // localStorage 凭证单独导入：站点用 Bearer token 而非 cookie 鉴权时，
       // 只导 cookie 会「浏览器里能看，回软件抓正文仍 403」。
       if (tokens.isNotEmpty) {
-        await SourceApi.importWebTokens(widget.sourceId, tokens);
+        if (widget.importTokens != null) {
+          await widget.importTokens!(tokens);
+        } else {
+          await SourceApi.importWebTokens(widget.sourceId, tokens);
+        }
       }
     } on LegadoError catch (e) {
       if (mounted) {

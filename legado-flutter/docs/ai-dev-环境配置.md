@@ -93,10 +93,11 @@ dart run skills@ get
 
 | 项 | 版本 / 解析方式 |
 |----|-----|
-| Flutter | 3.38.3 stable；用 PATH 里的 `flutter`，或 FVM 的 `$FVM_HOME/versions/stable` |
-| Dart | 3.10.1 stable；用 PATH 里的 `dart` |
-| JDK | 25（任意发行版）；Gradle 9.2.1 支持 Java 25，daemon 版本由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` + `toolchainVendor` 钉死，`gradle.properties` 不写 `org.gradle.java.home` |
-| Android SDK | 路径由 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 给出，随机器而定 |
+| Flutter | 3.50.4 stable（Flutter Gradle 插件要求 Gradle ≥ 9.3.1、AGP ≥ 9.1.1）；用 PATH 里的 `flutter`，或 FVM 的 `$FVM_HOME/versions/stable` |
+| Dart | 3.14.4 stable；用 PATH 里的 `dart`（workspace 的 SDK 约束仍是 `^3.10.0`） |
+| Gradle / AGP / Kotlin | 9.5.0 / 9.3.1 / AGP 内置 Kotlin（Built-in Kotlin，`android.builtInKotlin=true`，不应用 KGP）；见 `android/gradle/wrapper/gradle-wrapper.properties`、`android/settings.gradle.kts`、`android/gradle.properties` |
+| JDK | 25（任意发行版）；Gradle 9.5.0 支持 Java 25，daemon 版本由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` + `toolchainVendor` 钉死，`gradle.properties` 不写 `org.gradle.java.home` |
+| Android SDK | 路径由 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 给出，随机器而定；需 `platforms/android-36`、`build-tools;36.0.0` |
 
 安装目录不作为文档内容：换机器时按上述变量或 PATH 解析，不要把本机路径写进来。
 
@@ -117,7 +118,11 @@ FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
 |------|------|------|
 | `flutter pub get` 502 | `PUB_HOSTED_URL` 未设/不通 | 设 `https://pub.flutter-io.cn` |
 | 构建卡在下载引擎产物 | `FLUTTER_STORAGE_BASE_URL` 指向 TUNA | 改 `https://storage.flutter-io.cn` |
-| `Unsupported class file major version 69` | Gradle 版本过低（8.14 及以前）却撞上 Java 25 的 class 文件 | 本项目已用 Gradle 9.2.1 + JDK 25，此错不再出现；若见到说明 wrapper 被改回了旧版 |
+| `Unsupported class file major version 69` | Gradle 版本过低（8.14 及以前）却撞上 Java 25 的 class 文件 | 本项目已用 Gradle 9.5.0 + JDK 25，此错不再出现；若见到说明 wrapper 被改回了旧版 |
+| `Gradle version (9.2.1) is lower than Flutter's minimum supported version of 9.3.1` | Flutter 升到 3.50 后插件在应用阶段校验依赖下限，wrapper 与 AGP 仍是旧组合 | wrapper 升 9.5.0、`settings.gradle.kts` 的 AGP 升 9.3.1，保留 `android.builtInKotlin=false` / `android.newDsl=false`；不要加 `--android-skip-build-dependency-validation` 绕过 |
+| `Failed to find Build Tools revision 36.0.0` | AGP 9.3.1 / 插件子项目解析的 build-tools 未装（本机只有 35.0.0、36.1.0 不代表满足） | `sdkmanager --install "build-tools;36.0.0"` |
+| `WARNING: ... applies the Kotlin Gradle Plugin, which will cause build failures in future versions of Flutter` | app 或某个 Flutter 插件仍 apply KGP，与 `android.builtInKotlin=true` 不能共存 | app 删 `kotlin-android` 与 settings 的 KGP 声明；插件未迁移就把整包 vendor 到 `third_party/`（如 `third_party/flutter_tts`），只改 `android/build.gradle` 去掉 KGP、改用 `kotlin.compilerOptions`，`app/pubspec.yaml` 的 `dependency_overrides` 指向本地路径 |
+| `assembleDebug` 长时间无输出，Maven Central 下载只有几十 KB/s | `~/.gradle/init.gradle` 只在 settings 层配了国内镜像，但 Gradle 默认 `PREFER_PROJECT` 会优先试项目里的 `google()/mavenCentral()` | init 脚本设 `dependencyResolutionManagement.repositoriesMode = PREFER_SETTINGS`，强制走 settings 层的阿里云/腾讯镜像 |
 | `Build was configured to prefer settings repositories...` | init.gradle 里用了 `allprojects { repositories }` | 只在 settings 层加仓库 |
 | `CMake 3.22.1 not found` | Flutter 插件无条件 forceNdkDownload | `pip install cmake==3.22.1` |
 | npx skills SSL 错误 | GitHub 直连中断 | 先 clone 再本地安装 |

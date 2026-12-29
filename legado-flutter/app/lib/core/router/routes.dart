@@ -51,6 +51,14 @@ class RouteNames {
   // 朗读 / 听书
   static const tts = '/tts';
   static const audioPlayer = '/audio';
+
+  // 视频源（入口不新增底部一级 Tab）
+  static const videoExplore = '/video/explore';
+  static const videoSearch = '/video/search';
+  static const videoDetail = '/video/detail';
+  static const videoPlayer = '/video/player';
+  static const videoHistory = '/video/history';
+  static const videoSourceList = '/video/source';
 }
 
 /// 路由标题（用于占位页与调试）。
@@ -87,6 +95,12 @@ const Map<String, String> routeTitles = {
   RouteNames.fileManage: '文件管理',
   RouteNames.tts: '朗读',
   RouteNames.audioPlayer: '听书',
+  RouteNames.videoExplore: '视频发现',
+  RouteNames.videoSearch: '视频搜索',
+  RouteNames.videoDetail: '视频详情',
+  RouteNames.videoPlayer: '视频播放',
+  RouteNames.videoHistory: '观看历史',
+  RouteNames.videoSourceList: '视频源管理',
 };
 
 /// 尚未实现的页面统一用占位页，保证 28 条路由全部可达（W0 要求）。

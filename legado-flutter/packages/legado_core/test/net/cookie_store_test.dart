@@ -55,6 +55,25 @@ void main() {
       expect(c!.value, 'hello world');
     });
 
+    test('从 WebView jar / 持久化 JSON 读入时也去掉外层引号', () {
+      // WebView2 的 getCookies 会把 SET-COOKIE 里的引号原样带回来；
+      // 不剥离就会把 `STUDY_SESS="/..."` 原样发给服务端，被当成无效会话。
+      final fromJar = Cookie(
+        name: 's',
+        value: '"/abc=="',
+        domain: 'example.com',
+      );
+      expect(fromJar.value, '/abc==');
+
+      final fromJson = Cookie.fromJson({
+        'name': 's',
+        'value': '"xyz"',
+        'domain': 'example.com',
+      });
+      expect(fromJson!.value, 'xyz');
+      expect(fromJson.pair, 's=xyz');
+    });
+
     test('没有 Domain 属性是 host-only，只发本 host', () {
       final store = CookieStore();
       store.setCookie(Uri.parse('https://www.a.com/'), 'h=1; Path=/');

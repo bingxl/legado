@@ -35,15 +35,30 @@ worktree 方式拉取 `upstream-original`（Kotlin `cli/` 看 `master`）。
 
 ## Build Commands
 
-### 构建环境（Java 25 / Flutter 3.38）
+### 构建环境（Java 25 / Flutter 3.50）
 
 Flutter 的 Android 构建走 Gradle，因此仍需 JDK 25；版本组合已实测通过：
 
 | 组件 | 版本 | 说明 |
 |---|---|---|
 | JDK | 25 | Gradle daemon 与 Android 构建任务都用它 |
-| Gradle | 9.2.1 | Java 25 运行 Gradle 的最低要求是 9.1（由 Flutter Gradle 插件带入） |
-| Dart / Flutter | SDK ^3.10.0 | `legado-flutter/pubspec.yaml` 钉住；Flutter 3.38.3 与 Gradle 9 兼容 |
+| Gradle | 9.5.0 | Flutter 3.50 的插件要求 ≥ 9.3.1；AGP 9.3.1 的官方最低 Gradle 是 9.5.0 |
+| AGP / Kotlin | 9.3.1 / 内置 2.4.10 | `android/settings.gradle.kts`；**已迁到 Built-in Kotlin**（`android.builtInKotlin=true`，不再应用 KGP）。Flutter 插件要求 AGP ≥ 9.1.1、KGP ≥ 2.4.10 |
+| Dart / Flutter | SDK ^3.10.0 | `legado-flutter/pubspec.yaml` 钉住；当前工具链 Flutter 3.50.4 / Dart 3.14.4 |
+
+- **升级 Flutter 后要重查这组下限**：Flutter Gradle 插件在应用插件时就校验
+  Gradle / Java / AGP / KGP / minSdk 的最低版本（`DependencyVersionChecker`），版本不匹配直接抛
+  `DependencyValidationException`，比编译错误更早出现。
+- **Built-in Kotlin（AGP 9）**：`android/gradle.properties` 写 `android.builtInKotlin=true`，
+  app 的 `build.gradle.kts` 与 `settings.gradle.kts` 都不再声明/应用 `kotlin-android`（KGP）；
+  `android.newDsl=false` 仍保留。任何插件只要仍 `apply plugin: 'kotlin-android'`，内置 Kotlin 下
+  就会编译失败——构建日志已不再打 KGP 警告（Flutter 3.50 还在打旧警告时可用它列名单）。
+  当前唯一需要 fork 的是 `flutter_tts 4.2.5`：源码在 `legado-flutter/third_party/flutter_tts/`，
+  `app/pubspec.yaml` 用 `dependency_overrides` 指过去，仅搬运其 `android/build.gradle` 到内置 Kotlin；
+  上游迁移后可删 override。
+- **AGP 9 需要 Android SDK Build Tools 36.0.0**（`android_file_picker` 等插件子项目会解析它）。
+  换机器若报 `Failed to find Build Tools revision 36.0.0`，用
+  `sdkmanager --install "build-tools;36.0.0"` 补齐；compileSdk 36 对应 `platforms/android-36`。
 
 - **daemon JVM 由仓库固定，且只认一个 JDK**：Flutter 宿主
   `legado-flutter/app/android/gradle/gradle-daemon-jvm.properties` 写
@@ -57,7 +72,7 @@ Flutter 的 Android 构建走 Gradle，因此仍需 JDK 25；版本组合已实�
     （ADOPTIUM / AMAZON / AZUL / MICROSOFT / JETBRAINS / TENCENT …）。
   - Android Studio 里构建时，IDE 的 Gradle JDK 设置会覆盖上述 criteria，
     需在 `Settings > Build > Build Tools > Gradle > Gradle JDK` 手动选同一个 JDK 25。
-- Android 模块的字节码目标保持在 17（D8/AGP 8.x 不认 class 69）；如构建报
+- Android 模块的字节码目标保持在 17（D8 不认 class 69）；如构建报
   `Inconsistent JVM-target compatibility`，在 `legado-flutter/app/android/app/build.gradle.kts`
   显式钉 `jvmTarget = JVM_17`。Kotlin 原版的对应约束见 `upstream-original` 分支，本分支不再构建它。
 
@@ -132,7 +147,7 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
 | `legado-core-module-dev` | 新增/修改内核 RPC 方法、service、DAO、表结构 |
 | `legado-rule-engine-dev` | 新增书源语法、修规则求值语义、规则不命中 |
 | `legado-reader-dev` | 阅读页布局/分页/滚动/跨章/进度/TTS/漫画 |
-| `legado-source-authoring` | 编写或调试书源、搜索 0 条、正文空、图片异常、CF 验证 |
+| `legado-source-authoring` | 编写或调试书源与视频源（搜索 0 条、正文空、图片异常、视频选集为空、取流失败、清单/密钥解密、播放异常、CF 验证） |
 
 完整索引与"任务 → skill 组合"见 `.agents/skills/README.md`。三条硬规则：
 
@@ -140,11 +155,12 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   能力缺口解释成"既有语义限制"——本项目已因此返工过一次。
 - **改完代码按 `legado-build-verify` 跑基线**：core 全绿 + app 全绿 + 两侧 analyze 零 error，
   缺一不算完成。
-- **编写 / 调试 / 测试书源期间禁止改项目代码**（`legado_core`、`legado-flutter/app`、
-  `scripts/`）。书源问题的第一嫌疑永远是书源本身（选择器、规则、header、内嵌 JSON）。
+- **编写 / 调试 / 测试书源与视频源期间禁止改项目代码**（`legado_core`、`legado-flutter/app`、
+  `scripts/`、`docs/`）。书源/视频源问题的第一嫌疑永远是源本身（选择器、规则、header、内嵌 JSON、
+  签名与时间戳、登录态、`decrypt` 钩子）。
   若确认根因是内核/应用的 bug 或缺少通用能力，**先产出"代码更改计划"**（根因证据 +
   影响面 + 拟改文件与语义 + 回归测试点），**交用户确认后再动手**；未获确认前只能改
-  `sources/*.json`。计划落地前若书源必须绕开，把绕法写进书源并标注 TODO 注释性说明。
+  `sources/*.json`。计划落地前若源必须绕开，把绕法写进源并标注 TODO 注释性说明。
 
 ## Conventions
 
@@ -166,10 +182,14 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   正确做法：提供可由书源表达的通用机制（如 `header` 的 `@js:` 用 `java.get('书源自己的键')`），
   把"读哪个键 / 调哪个接口 / 匹配哪个类"交给书源规则决定；书源 JSON 放在 `sources/`，
   站点改动只改书源、不改代码。判断标准：一段逻辑若换个书源就不成立，它就不该出现在代码里。
-- **书源 `bookSourceComment` 只写维护要点**：站点形态 + 接手必须知道的坑，≤ 200 字符；
-  **不写**排查过程、修复记录、实测流水账、字段教程、机器环境信息。详细研究笔记落
-  `docs/书源笔记/<源名>.md` 或 `tmp/`，不要塞进 JSON。规则与示例见
-  `legado-source-authoring` skill §0.1。
+- **书源 `bookSourceComment` 与视频源 `videoSourceComment` 只写维护要点**：站点形态 + 接手必须知道的坑，
+  ≤ 200 字符；**不写**排查过程、修复记录、实测流水账、字段教程、机器环境信息。详细研究笔记落
+  `docs/书源笔记/<源名>.md` 或 `docs/视频源笔记/<源名>.md`（临时探针在 `tmp/`），不要塞进 JSON。
+  规则与示例见 `legado-source-authoring` skill §0.1。
+- **视频源**：字段契约见 `docs/视频源字段表.md`，制作方法、流程与验收标准见 `docs/视频源制作指南.md`，
+  站点研究笔记见 `docs/视频源笔记/`；作业指导见 `legado-source-authoring` skill §8 与
+  `references/video-sources.md`。视频源与书源共用规则引擎、CookieStore 与同一条铁律
+  （站点知识只进源，不得写进内核/应用）。
 - **请求头只有一个合并点，三层 + 一条旁路**（HTTP 与图片同一套，改一处必查另一处）：
   优先级由低到高是 ①软件默认（UA/Accept/Accept-Language，缺省按 URL origin 补 Referer）
   → ②书源 `header` 的 `@js:`/`<js>` 动态求值 → ③书源 `header` 静态 JSON + 用户粘贴的请求头
@@ -202,7 +222,8 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   处理完图片再统一 `htmlUnescape4`，顺序错了同样会截断。
 - `legado_core` 禁止 import flutter（CI/测试强制）；内核与 UI 之间的调用走统一 RPC 入口。
 - Commit messages follow Commitizen conventional format。
-- 书源字段语义见 `legado-flutter/docs/书源字段表.md`（含图片解密附录）。
+- 书源字段语义见 `legado-flutter/docs/书源字段表.md`（含图片解密附录）；视频源字段语义与错误码见
+  `docs/视频源字段表.md`，制作标准见 `docs/视频源制作指南.md`；文档总目录见 `docs/README.md`。
 
 ## Important Notes
 

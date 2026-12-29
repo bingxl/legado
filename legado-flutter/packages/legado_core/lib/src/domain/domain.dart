@@ -14,3 +14,5 @@ export 'rss.dart';
 export 'search.dart';
 export 'settings.dart';
 export 'source_login.dart';
+export 'video.dart';
+export 'video_source.dart';

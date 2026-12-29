@@ -181,6 +181,48 @@ class AnalyzeRule {
   ]) =>
       getString(ruleStr, content, isUrl);
 
+  /// 求值并返回**原始结果**，不经过 `toString()`。
+  ///
+  /// [getString] 最后一步会把结果转字符串：`@js:` 返回的 JS 数组/对象会变成
+  /// Dart 的 `[Instance of ...]` / `{a: b}` 文本，调用方再想解析对象就已经
+  /// 失真了。需要保留数组/对象结构的规则（如视频源 `streams`）用这里。
+  ///
+  /// 各模式返回：JS → 原始 JS 值；JSONPath → `getObject`（数组/对象/标量原样）；
+  /// CSS/XPath/正则 → 字符串（与 [getString] 同语义）。
+  Future<Object?> getRaw(String? ruleStr, [Object? content]) async {
+    if (ruleStr == null || ruleStr.isEmpty) return null;
+    final root = content;
+    final rules = splitSourceRule(ruleStr, contentIsJson: isJsonContent(root));
+    if (rules.isEmpty || root == null) return null;
+    Object? result = root;
+    for (final sourceRule in rules) {
+      await _putRule(sourceRule, root);
+      await _makeUp(sourceRule, result, root);
+      if (result == null) continue;
+      final rule = sourceRule.rule;
+      if (rule.isNotEmpty || sourceRule.replaceRegex.isEmpty) {
+        switch (sourceRule.mode) {
+          case RuleMode.js:
+            result = await context.evalJs(rule, result);
+          case RuleMode.json:
+            result = JsonPathRule(result).getObject(rule);
+          case RuleMode.xpath:
+            result = XPathRule(_forMarkup(result), baseUrl: context.baseUrl)
+                .getString(rule);
+          case RuleMode.css:
+            result = HtmlRule(_forMarkup(result), baseUrl: context.baseUrl)
+                .getString(rule);
+          case RuleMode.regex:
+            result = rule;
+        }
+      }
+      if (result != null && sourceRule.replaceRegex.isNotEmpty) {
+        result = applyReplaceRegex(result.toString(), sourceRule);
+      }
+    }
+    return result;
+  }
+
   /// 取元素/对象列表。
   Future<List<Object?>> getElements(String? ruleStr, [Object? content]) async {
     if (ruleStr == null || ruleStr.isEmpty) return <Object?>[];

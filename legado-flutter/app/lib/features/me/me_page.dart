@@ -76,6 +76,23 @@ class _MePageState extends State<MePage> {
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             _headerCard(),
+            _section('视频', [
+              _entry(
+                icon: Icons.video_library_outlined,
+                label: '视频发现',
+                route: RouteNames.videoExplore,
+              ),
+              _entry(
+                icon: Icons.smartphone_outlined,
+                label: '视频源管理',
+                route: RouteNames.videoSourceList,
+              ),
+              _entry(
+                icon: Icons.history,
+                label: '观看历史',
+                route: RouteNames.videoHistory,
+              ),
+            ]),
             _section('内容', [
               _entry(
                 icon: Icons.menu_book_outlined,

@@ -1,11 +1,11 @@
 plugins {
     id("com.android.application")
-    id("kotlin-android")
+    // Built-in Kotlin（AGP 9）：不再应用 kotlin-android（KGP），Kotlin 编译由 AGP 提供。
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Kotlin 2.3 起 android.kotlinOptions 已移除，改用 project 作用域的 kotlin{compilerOptions}。
+// Built-in Kotlin 沿用 kotlin{compilerOptions} DSL（不再有 android.kotlinOptions）。
 // 编译用 daemon 的 JDK 25（见 ../gradle/gradle-daemon-jvm.properties），
 // 字节码目标保持 17：Android/D8 不支持更高的 class file 版本。
 kotlin {

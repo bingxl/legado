@@ -25,7 +25,7 @@ class SourceListPage extends StatefulWidget {
 }
 
 /// 单行菜单动作。
-enum _SourceAction { edit, group, check, debug, login, delete }
+enum _SourceAction { edit, group, check, debug, login, manualLogin, delete }
 
 class _SourceListPageState extends State<SourceListPage> {
   List<Map<String, dynamic>> _sources = const [];
@@ -356,6 +356,10 @@ class _SourceListPageState extends State<SourceListPage> {
                       child: Text('登录'),
                     ),
                     PopupMenuItem(
+                      value: _SourceAction.manualLogin,
+                      child: Text('手动粘贴 Cookie/请求头'),
+                    ),
+                    PopupMenuItem(
                       value: _SourceAction.delete,
                       child: Text('删除'),
                     ),
@@ -504,6 +508,12 @@ class _SourceListPageState extends State<SourceListPage> {
       case _SourceAction.login:
         await Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => SourceLoginPage(sourceId: id)),
+        );
+      case _SourceAction.manualLogin:
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SourceLoginPage(sourceId: id, manual: true),
+          ),
         );
       case _SourceAction.delete:
         await _confirmDelete([id], name: '${source['name'] ?? ''}');

@@ -40,6 +40,12 @@ import 'features/source/source_login_page.dart';
 import 'features/tools/bookmark_page.dart';
 import 'features/tools/cache_page.dart';
 import 'features/tools/record_page.dart';
+import 'features/video/detail/video_detail_page.dart';
+import 'features/video/explore/video_explore_page.dart';
+import 'features/video/history/video_history_page.dart';
+import 'features/video/player/video_player_page.dart';
+import 'features/video/search/video_search_page.dart';
+import 'features/video/source/video_source_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -117,6 +123,12 @@ class LegadoApp extends StatelessWidget {
     RouteNames.bookmark,
     RouteNames.readRecord,
     RouteNames.webdav,
+    RouteNames.videoExplore,
+    RouteNames.videoSearch,
+    RouteNames.videoDetail,
+    RouteNames.videoPlayer,
+    RouteNames.videoHistory,
+    RouteNames.videoSourceList,
   };
 
   /// 内核初始化失败时的提示。为空表示初始化成功。
@@ -208,6 +220,20 @@ class LegadoApp extends StatelessWidget {
         RouteNames.bookmark: (_) => const BookmarkPage(),
         RouteNames.readRecord: (_) => const RecordPage(),
         RouteNames.webdav: (_) => const WebDavPage(),
+        RouteNames.videoExplore: (_) => const VideoExplorePage(),
+        RouteNames.videoSearch: (ctx) {
+          final args = ModalRoute.of(ctx)?.settings.arguments;
+          final map = args is Map ? args : const <String, Object?>{};
+          return VideoSearchPage(initialKeyword: '${map['keyword'] ?? ''}');
+        },
+        RouteNames.videoDetail: (ctx) => VideoDetailPage.fromRouteArguments(
+          ModalRoute.of(ctx)?.settings.arguments,
+        ),
+        RouteNames.videoPlayer: (ctx) => VideoPlayerPage.fromRouteArguments(
+          ModalRoute.of(ctx)?.settings.arguments,
+        ),
+        RouteNames.videoHistory: (_) => const VideoHistoryPage(),
+        RouteNames.videoSourceList: (_) => const VideoSourcePage(),
         for (final name in routeTitles.keys)
           if (name != RouteNames.shelf && !_implemented.contains(name))
             name: (ctx) => buildPlaceholderRoute(ctx, name),

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!--
+  Legado 视频播放页（WebView + hls.js）。
+  由 App 从内核回环媒体服务以同源路径 /player/player.html 加载；
+  媒体地址只来自内核下发的 http://127.0.0.1:<port>/<token>/... 入口。
+  hls.js v1.5.20，Apache-2.0，见同目录 HLS.LICENSE。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>视频播放</title>
+  <link rel="stylesheet" href="player.css">
+</head>
+<body>
+  <video id="video" playsinline webkit-playsinline preload="metadata"></video>
+
+  <div id="spinner" class="spinner hidden"></div>
+
+  <div id="topBar" class="bar top">
+    <button id="btnBack" class="iconBtn" aria-label="返回">&#8592;</button>
+    <span id="title" class="title"></span>
+    <button id="btnEpisodes" class="textBtn" aria-label="选集">选集</button>
+  </div>
+
+  <div id="errorBox" class="errorBox hidden">
+    <div id="errorText" class="errorText"></div>
+    <div class="errorActions">
+      <button id="btnRetry" class="textBtn">重试</button>
+      <button id="btnReloadStream" class="textBtn">重新取流</button>
+    </div>
+  </div>
+
+  <div id="bottomBar" class="bar bottom">
+    <div class="seekRow">
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+    </div>
+    <div class="controlRow">
+      <button id="btnPlay" class="iconBtn" aria-label="播放/暂停">&#9654;</button>
+      <span id="time" class="time">00:00 / 00:00</span>
+      <span class="spacer"></span>
+      <button id="btnSpeed" class="textBtn">1.0x</button>
+      <button id="btnQuality" class="textBtn">清晰度</button>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet hidden">
+    <div class="sheetHead">
+      <span id="sheetTitle">清晰度</span>
+      <button id="btnCloseSheet" class="iconBtn" aria-label="关闭">&#215;</button>
+    </div>
+    <div id="sheetList" class="sheetList"></div>
+  </div>
+
+  <div id="touchLayer" class="touchLayer"></div>
+
+  <script src="hls.min.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>

@@ -292,13 +292,18 @@ M0 完成标志（三条都必须真跑）：
 | 现象 | 根因 | 处置 |
 | --- | --- | --- |
 | `Proxy failed to establish tunnel (502)` | 内网代理连不上 pub.dev | `PUB_HOSTED_URL=https://pub.flutter-io.cn` |
-| `Unsupported class file major version 69` | Gradle 8.14 及以前不支持 Java 25（本机 JBR 已是 25） | 已解决：升到 Gradle 9.2.1，daemon JVM 由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` 钉死，不再用 `org.gradle.java.home` 覆盖 |
+| `Unsupported class file major version 69` | Gradle 8.14 及以前不支持 Java 25（本机 JBR 已是 25） | 已解决：升到 Gradle 9.x（当前 9.5.0），daemon JVM 由 `android/gradle/gradle-daemon-jvm.properties` 的 `toolchainVersion=25` 钉死，不再用 `org.gradle.java.home` 覆盖 |
+| `Gradle version (9.2.1) is lower than Flutter's minimum supported version of 9.3.1` | Flutter 升到 3.50 后 Flutter Gradle Plugin 在应用插件时校验 Gradle ≥ 9.3.1、AGP ≥ 9.1.1、KGP ≥ 2.4.10 | wrapper 改 9.5.0 + `settings.gradle.kts` AGP 改 9.3.1（Flutter 模板组合）；`android.newDsl=false` 仍保留 |
+| `Failed to find Build Tools revision 36.0.0` | AGP 9.3.1 下插件子项目解析的 build-tools 36.0.0 未装 | `sdkmanager --install "build-tools;36.0.0"` |
+| `WARNING: ... applies the Kotlin Gradle Plugin, which will cause build failures in future versions of Flutter` | app 与插件（当时仅 `flutter_tts 4.2.5`，pub 最新）仍 apply KGP | 迁 Built-in Kotlin：app 删 `kotlin-android`、`settings.gradle.kts` 删 KGP 声明、`android.builtInKotlin=true`；`flutter_tts` vendor 到 `legado-flutter/third_party/flutter_tts`（仅改 `android/build.gradle` 去 KGP + `kotlin.compilerOptions`），`app/pubspec.yaml` 用 `dependency_overrides` 指过去。警告消失，debug/release 均构建通过 |
+| `assembleDebug` 长时间无输出，Maven Central 仅几十 KB/s | `~/.gradle/init.gradle` 只在 settings 层配了国内镜像，项目级 `google()/mavenCentral()` 因 `PREFER_PROJECT` 被优先尝试 | init 脚本设 `dependencyResolutionManagement.repositoriesMode = PREFER_SETTINGS` 强制走阿里云/腾讯镜像 |
 | `Failed to install ndk;28.2...` | `ndkVersion = flutter.ndkVersion` 指向未安装版本；本机 `ndk/27`、`ndk/28` 是下载中断的空壳目录 | app 显式 `ndkVersion = "29.0.14206865"`（本机唯一完整） |
 | `CMake '3.22.1' was not found` | **Flutter 3.38 对每个工程无条件调用 `forceNdkDownload()`**，把 `externalNativeBuild.cmake` 指向空 CMakeLists，逼 AGP 装 NDK，于是纯 Dart 工程也真的需要 CMake；本机 `cmake/3.22.1` 同样是空壳 | `pip install cmake==3.22.1` 的 wheel 解包进 `$ANDROID_HOME/cmake/3.22.1` + 写 `source.properties` |
 | `Could not find io.flutter:arm64_v8a_debug` | tuna 镜像没有 `download.flutter.io` 分支（404） | `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` |
 | Gradle 里多出 `:jni` 工程要 NDK | `path_provider_android` 2.3.0+ 改用 jni 直连 | `dependency_overrides: path_provider_android: 2.2.23` |
 | `dart compile exe` 产物运行时报 `拒绝访问 errno 5` | 仓库在 Low Mandatory Level 目录，编译产物继承受限标签，连自己的数据目录都建不了 | 构建后 `icacls <exe> /setintegritylevel M`（build.ps1 已内置） |
 | PowerShell 里方法名解析漏行 | 控制台按 GBK 解码 Dart 的 UTF-8 输出，多字节字符把换行吃掉 | 脚本里设 `[Console]::OutputEncoding = UTF8` |
+| 关窗后 `legado.exe` 仍在（`tasklist /v` 显示 Not Responding、1 线程、CPU 持续增长）并锁住 `Release\*.dll`，下次 `flutter build windows` 报 MSB3027/MSB3021 | 正常 `exit()` 会执行各 DLL 的 `DLL_PROCESS_DETACH`，D3D11/显卡驱动的清理在部分机器（实测 Intel `igd10um64xe.DLL`）死循环；进程已终止但线程未退出，`taskkill`/`Stop-Process` 报「没有此任务的实例」 | runner `windows/runner/main.cpp` 在 `CoUninitialize()` 后直接 `TerminateProcess(GetCurrentProcess(), EXIT_SUCCESS)` 跳过会卡死的卸载阶段；历史残留只能用 `OpenProcess(PROCESS_TERMINATE)`+`TerminateProcess`（任务管理器 / `taskkill` 无效） |
 
 ### M1 开始前要知道的三件事
 

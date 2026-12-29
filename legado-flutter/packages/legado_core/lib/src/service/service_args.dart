@@ -5,6 +5,8 @@
 /// 所以统一放这里。模块只把收好的强类型交给 service。
 library;
 
+import 'dart:convert';
+
 import '../kernel/errors.dart';
 
 Object? arg(List<Object?> args, int index) =>
@@ -68,4 +70,32 @@ Map<String, Object?> asMap(Object? raw) {
   if (raw == null) return const <String, Object?>{};
   if (raw is Map) return raw.cast<String, Object?>();
   throw LegadoException(ErrorCode.invalid, '需要对象，收到 ${raw.runtimeType}');
+}
+
+/// 表单参数：UI 传 Map，CLI/事件里可能是 JSON 文本，两种都吃。
+///
+/// 不抛类型错：登录表单少字段是常态（有的源只要账号），
+/// 把「多传/少传」变成硬失败只会让登录面板莫名其妙报错。
+Map<String, String> asStringMap(Object? raw) {
+  if (raw == null) return const <String, String>{};
+  if (raw is Map) {
+    return <String, String>{
+      for (final entry in raw.entries) '${entry.key}': '${entry.value}',
+    };
+  }
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.isEmpty) return const <String, String>{};
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return <String, String>{
+          for (final entry in decoded.entries) '${entry.key}': '${entry.value}',
+        };
+      }
+    } on FormatException {
+      return const <String, String>{};
+    }
+  }
+  return const <String, String>{};
 }

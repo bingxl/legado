@@ -28,12 +28,15 @@ legado-flutter/
 - `app/`（Kotlin 原版）与其它的原版代码**不在本分支**；本分支只包含 Flutter 主线。
 - 书源 JSON 样例在根目录 `sources/`。
 - 文档：
+  - `docs/README.md` —— 文档总索引
   - `docs/软件使用文档.md` —— 终端用户使用说明
   - `docs/书源语法文档.md` —— 书源编写完整语法
+  - `docs/视频源制作指南.md` —— 视频源制作方法、流程与验收标准
+  - `docs/视频源字段表.md` —— 视频源字段契约、解密钩子与错误码
   - `docs/flutter-全量迁移规划.md` —— 迁移计划与实现状态
   - `legado-flutter/docs/书源字段表.md` —— 书源字段完整契约
   - `legado-flutter/docs/方法契约表.md` —— 内核 RPC 方法契约
-  - `docs/书源笔记/` —— 各书源的站点结构、接口与已知坑（`bookSourceComment` 的详细版）
+  - `docs/书源笔记/`、`docs/视频源笔记/` —— 各源站点结构、接口与已知坑（备注字段的详细版）
 
 ---
 

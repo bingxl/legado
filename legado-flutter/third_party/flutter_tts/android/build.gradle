@@ -1,0 +1,62 @@
+// Vendored fork of flutter_tts 4.2.5 (upstream: https://github.com/dlutton/flutter_tts).
+// Only difference from upstream: the Android Gradle script is migrated to AGP 9
+// Built-in Kotlin (no `kotlin-android` plugin, no KGP classpath) so the app can
+// run with `android.builtInKotlin=true`. Keep in sync with upstream when it
+// migrates; drop app/pubspec.yaml's dependency_overrides entry afterwards.
+def args = ["-Xlint:deprecation"]
+
+group 'com.eyedeadevelopment.fluttertts'
+version '1.0-SNAPSHOT'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+project.getTasks().withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll(args)
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    compileSdk 36
+    if (project.android.hasProperty("namespace")) {
+        namespace 'com.eyedeadevelopment.fluttertts'
+    }
+
+    defaultConfig {
+        minSdkVersion 24
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    lint {
+        disable 'InvalidPackage'
+        disable 'GradleDependency'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+// Built-in Kotlin exposes the same `kotlin.compilerOptions` DSL as KGP 2.x.
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+    }
+}
+
+repositories {
+    mavenCentral()
+}

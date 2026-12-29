@@ -85,13 +85,15 @@ void main() {
         path,
         migrations: [
           ...defaultMigrations,
-          Migration(5, (raw) => raw.execute('CREATE TABLE step_three (id INTEGER)')),
-          Migration(4, (raw) => raw.execute('CREATE TABLE step_two (id INTEGER)')),
+          Migration(schemaVersion + 2,
+              (raw) => raw.execute('CREATE TABLE step_three (id INTEGER)')),
+          Migration(schemaVersion + 1,
+              (raw) => raw.execute('CREATE TABLE step_two (id INTEGER)')),
         ],
       );
       addTearDown(db.close);
 
-      expect(db.version, 5);
+      expect(db.version, schemaVersion + 2);
       expect(db.tableNames(), containsAll(['step_two', 'step_three']));
     });
 
@@ -99,7 +101,7 @@ void main() {
       final path = '${tempDir.path}/broken.db';
       final broken = [
         ...defaultMigrations,
-        Migration(4, (raw) {
+        Migration(schemaVersion + 1, (raw) {
           raw.execute('CREATE TABLE probe_rollback (id INTEGER)');
           throw StateError('故意失败');
         }),

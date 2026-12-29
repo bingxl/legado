@@ -28,3 +28,7 @@ export 'server_dao.dart';
 export 'settings_dao.dart';
 export 'source_login_dao.dart';
 export 'txt_toc_rule_dao.dart';
+export 'video_download_dao.dart';
+export 'video_episode_dao.dart';
+export 'video_history_dao.dart';
+export 'video_source_dao.dart';

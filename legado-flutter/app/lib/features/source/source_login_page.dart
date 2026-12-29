@@ -18,9 +18,17 @@ import 'source_login_webview_page.dart';
 /// 「手动粘贴请求头」始终可用，但只作为兜底（站点风控太严、WebView 加载不出来
 /// 时用），有内嵌浏览器时默认折叠，避免误以为它是唯一入口。
 class SourceLoginPage extends StatefulWidget {
-  const SourceLoginPage({super.key, required this.sourceId});
+  const SourceLoginPage({
+    super.key,
+    required this.sourceId,
+    this.manual = false,
+  });
 
   final int sourceId;
+
+  /// 手动登录入口：直接展示「手动粘贴 Cookie / 请求头」区域，
+  /// 不自动弹出内置浏览器（用于站点无法内嵌登录、或已有现成 Cookie 的场景）。
+  final bool manual;
 
   @override
   State<SourceLoginPage> createState() => _SourceLoginPageState();
@@ -36,6 +44,12 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   String? _error;
   String? _message;
   Map<String, dynamic>? _probe;
+
+  /// 是否把「手动粘贴 Cookie / 请求头」放在最上面并展开。
+  ///
+  /// 从视频源/书源菜单的「手动粘贴」入口进入时为 true；普通登录页里
+  /// 也可以通过右上角按钮切过来，不必等自动弹出的内置浏览器取消后才看见。
+  late bool _manualView = widget.manual;
 
   /// `page` 方式自动打开过内嵌浏览器没有。
   ///
@@ -73,6 +87,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       // 配了登录表单的源例外——原版这时弹表单，自动跳走会把表单跳掉。
       final hasForm = ((profile['fields'] as List?) ?? const []).isNotEmpty;
       if (!_autoOpened &&
+          !widget.manual &&
           !hasForm &&
           '${profile['kind']}' == 'page' &&
           WebViewBridge.supported) {
@@ -83,6 +98,13 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       if (!mounted) return;
       setState(() {
         _error = e.message;
+        _loading = false;
+      });
+    } catch (e) {
+      // bridge 未初始化时 LegadoClient.instance 会抛 StateError，别把红屏丢给用户。
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
         _loading = false;
       });
     }
@@ -124,6 +146,8 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       if (reload) await _load();
     } on LegadoError catch (e) {
       _snack('失败：${e.message}');
+    } catch (e) {
+      _snack('失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -241,6 +265,17 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       appBar: AppBar(
         title: Text('${_profile?['sourceName'] ?? '书源登录'}'),
         actions: [
+          if (!_manualView)
+            IconButton(
+              tooltip: '手动粘贴 Cookie/请求头',
+              icon: const Icon(Icons.content_paste_go_outlined),
+              onPressed: _busy || _loading
+                  ? null
+                  : () => setState(() {
+                        _manualView = true;
+                        _autoOpened = true;
+                      }),
+            ),
           IconButton(
             tooltip: '检测登录状态',
             icon: const Icon(Icons.health_and_safety_outlined),
@@ -291,6 +326,10 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         _statusCard(profile, kind),
+        if (_manualView) ...[
+          const SizedBox(height: 16),
+          _headerSection(kind),
+        ],
         if (inputFields.isNotEmpty) ...[
           const SizedBox(height: 16),
           const Text('登录表单', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -356,36 +395,48 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           const SizedBox(height: 12),
           _probeCard(_probe!),
         ],
-        const Divider(height: 32),
-        _headerSection(kind),
+        if (!_manualView) ...[
+          const Divider(height: 32),
+          _headerSection(kind),
+        ],
       ],
     );
   }
 
-  /// 手动粘贴请求头。
+  /// 手动粘贴 Cookie / 请求头。
   ///
-  /// 有内嵌浏览器的平台上它只是兜底（站点风控太严、WebView 加载不出来时用），
-  /// 默认折叠；`header` 方式没有 loginUrl，它是唯一入口，保持展开。
+  /// 支持两种输入：
+  /// - 浏览器开发者工具「网络」面板复制的整段请求头（含 `Cookie:` 行）；
+  /// - 只粘贴 Cookie 值（`a=1; b=2` 或 `Cookie: a=1; b=2`）。
+  ///
+  /// 手动入口（[_manualView]）下默认展开并置顶；普通登录页里作为兜底，
+  /// `header` 方式没有 loginUrl，保持展开。
   Widget _headerSection(String kind) {
-    final expanded = kind == 'header';
+    final expanded = _manualView || kind == 'header';
     final scheme = Theme.of(context).colorScheme;
     return ExpansionTile(
       initiallyExpanded: expanded,
+      key: ValueKey('login-header-$expanded'),
       tilePadding: EdgeInsets.zero,
       childrenPadding: EdgeInsets.zero,
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       title: const Text(
-        '手动粘贴请求头',
+        '手动粘贴 Cookie / 请求头',
         style: TextStyle(fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
-        expanded ? '该书写源没有配置登录地址，只能从浏览器复制请求头' : '兜底方式：从浏览器复制请求头',
+        _manualView
+            ? '直接粘贴 Cookie 或整段 HTTP 请求头即可保存，无需打开登录页'
+            : expanded
+                ? '该书写源没有配置登录地址，只能从浏览器复制请求头'
+                : '兜底方式：手动粘贴 Cookie 或从浏览器复制请求头',
         style: TextStyle(fontSize: 12, color: scheme.outline),
       ),
       children: [
         Text(
-          '从浏览器开发者工具的「网络」面板复制某次请求的请求头，整段粘贴即可。'
-          '只要包含 Cookie 那一行；UA / Referer 也会一并用于抓取。',
+          '可直接粘贴 Cookie 字符串（如 a=1; b=2），或从浏览器开发者工具'
+          '「网络」面板复制某次请求的整段请求头（含 Cookie 那一行）。'
+          'Cookie 会导入登录态，UA / Referer 等其余头也会一并用于抓取。',
           style: TextStyle(fontSize: 12, color: scheme.outline),
         ),
         const SizedBox(height: 8),
@@ -396,7 +447,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
           decoration: const InputDecoration(
             border: OutlineInputBorder(),
-            hintText: 'Cookie: a=1; b=2\nUser-Agent: ...',
+            hintText: 'Cookie: a=1; b=2\nUser-Agent: ...\n\n（也可以只粘贴 a=1; b=2）',
             isDense: true,
           ),
         ),
@@ -407,7 +458,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
               child: FilledButton.tonalIcon(
                 onPressed: _busy ? null : _saveHeader,
                 icon: const Icon(Icons.save_outlined),
-                label: const Text('保存请求头'),
+                label: const Text('保存 Cookie / 请求头'),
               ),
             ),
             const SizedBox(width: 8),

@@ -39,5 +39,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+
+  // Do not fall through to the CRT exit path: exit() runs atexit/TLS callbacks
+  // and DLL_PROCESS_DETACH for every loaded module, and the D3D11/GPU driver
+  // teardown loops forever on some machines (observed stuck in Intel
+  // igd10um64xe.DLL burning one full core). The window would already be gone
+  // while the process stays alive and keeps Release\legado.exe and its DLLs
+  // locked, breaking the next build. Explicit cleanup (engine teardown and
+  // CoUninitialize) is done, so terminate the process here and skip the
+  // DLL unload phase that can hang.
+  ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
+
   return EXIT_SUCCESS;
 }

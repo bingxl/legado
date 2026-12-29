@@ -56,3 +56,17 @@ export 'src/mcp/mcp_server.dart' show McpServerStatus;
 export 'src/net/proxy.dart'
     show ProxyConfig, ProxyEndpoint, ProxyMode, ProxyRegistry, parseProxyEndpoint;
 export 'src/net/system_proxy.dart' show SystemProxyDetector, SystemProxyResolver;
+// 视频源 DTO：宿主解析 Video.* RPC 结果时共用同一份字段定义。
+export 'src/domain/video.dart'
+    show
+        VideoDetailView,
+        VideoEpisodeView,
+        VideoExploreKindView,
+        VideoHistoryView,
+        VideoPlayResult,
+        VideoSessionStats,
+        VideoSourceView,
+        VideoStreamView,
+        VideoWorkView;
+export 'src/service/video/video_module.dart' show VideoModule;
+export 'src/service/video/video_play_service.dart' show VideoPlayService;

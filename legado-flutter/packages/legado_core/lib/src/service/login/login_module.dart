@@ -150,31 +150,3 @@ class LoginModule extends CoreModule {
     );
   }
 }
-
-/// 表单参数：UI 传 Map，CLI/事件里可能是 JSON 文本，两种都吃。
-///
-/// 不抛类型错：登录表单少字段是常态（有的书源只要账号），
-/// 把「多传/少传」变成硬失败只会让登录面板莫名其妙报错。
-Map<String, String> asStringMap(Object? raw) {
-  if (raw == null) return const <String, String>{};
-  if (raw is Map) {
-    return <String, String>{
-      for (final entry in raw.entries) '${entry.key}': '${entry.value}',
-    };
-  }
-  if (raw is String) {
-    final text = raw.trim();
-    if (text.isEmpty) return const <String, String>{};
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is Map) {
-        return <String, String>{
-          for (final entry in decoded.entries) '${entry.key}': '${entry.value}',
-        };
-      }
-    } on FormatException {
-      return const <String, String>{};
-    }
-  }
-  return const <String, String>{};
-}

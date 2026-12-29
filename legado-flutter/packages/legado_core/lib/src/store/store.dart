@@ -40,7 +40,11 @@ class StoreDaos {
         bookmarkItem = BookmarkItemDao(db),
         recordItem = RecordItemDao(db),
         chapterCache = ChapterCacheDao(db),
-        sourceLogin = SourceLoginDao(db);
+        sourceLogin = SourceLoginDao(db),
+        videoSource = VideoSourceDao(db),
+        videoHistory = VideoHistoryDao(db),
+        videoEpisode = VideoEpisodeDao(db),
+        videoDownload = VideoDownloadDao(db);
 
   /// 服务层做跨 DAO 事务时用。
   final Database db;
@@ -76,6 +80,12 @@ class StoreDaos {
 
   /// 书源登录态（粘贴的请求头、登录回执）。
   final SourceLoginDao sourceLogin;
+
+  /// 视频源 / 历史 / 选集缓存 / 下载任务。
+  final VideoSourceDao videoSource;
+  final VideoHistoryDao videoHistory;
+  final VideoEpisodeDao videoEpisode;
+  final VideoDownloadDao videoDownload;
 }
 
 /// 存储模块。
