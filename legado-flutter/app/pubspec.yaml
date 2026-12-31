@@ -1,7 +1,7 @@
 name: legado
 description: "Legado 跨端阅读器（Flutter + 纯 Dart 内核）"
 publish_to: 'none'
-version: 0.2.0+1
+version: 0.2.2+202
 
 environment:
   sdk: ^3.10.0
