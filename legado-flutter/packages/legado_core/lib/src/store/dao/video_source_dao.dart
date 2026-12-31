@@ -70,6 +70,22 @@ class VideoSourceDao {
 
   void upsert(VideoSource source) => _db.execute(_insertSql, _params(source));
 
+  int get minOrder =>
+      (_db.select('SELECT min(customOrder) AS m FROM `$_table`').first['m'] as int?) ?? 0;
+
+  int get maxOrder =>
+      (_db.select('SELECT max(customOrder) AS m FROM `$_table`').first['m'] as int?) ?? 0;
+
+  void upOrder(String url, int order) => _db.execute(
+        'UPDATE `$_table` SET customOrder = ? WHERE videoSourceUrl = ?',
+        [order, url],
+      );
+
+  void upGroup(String url, String group) => _db.execute(
+        'UPDATE `$_table` SET videoSourceGroup = ? WHERE videoSourceUrl = ?',
+        [group, url],
+      );
+
   void delete(String url) =>
       _db.execute('DELETE FROM `$_table` WHERE videoSourceUrl = ?', [url]);
 

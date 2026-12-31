@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/bridge/legado_client.dart';
 import '../../core/webview/webview_bridge.dart';
-import 'source_api.dart';
+import 'source_login_driver.dart';
 import 'source_login_webview_page.dart';
 
 /// 书源登录面板。
@@ -18,23 +18,43 @@ import 'source_login_webview_page.dart';
 /// 「手动粘贴请求头」始终可用，但只作为兜底（站点风控太严、WebView 加载不出来
 /// 时用），有内嵌浏览器时默认折叠，避免误以为它是唯一入口。
 class SourceLoginPage extends StatefulWidget {
+  /// 书源登录：传 [sourceId]（兼容既有调用）。
   const SourceLoginPage({
     super.key,
-    required this.sourceId,
+    this.sourceId,
     this.manual = false,
-  });
+    this.driver,
+    this.fallbackName = '',
+  }) : assert(sourceId != null || driver != null, 'sourceId 与 driver 至少传一个');
 
-  final int sourceId;
+  /// 统一登录页：书源 / 视频源由 [driver] 决定数据通道。
+  const SourceLoginPage.withDriver({
+    super.key,
+    required SourceLoginDriver this.driver,
+    this.manual = false,
+    this.fallbackName = '',
+  }) : sourceId = null;
+
+  final int? sourceId;
 
   /// 手动登录入口：直接展示「手动粘贴 Cookie / 请求头」区域，
   /// 不自动弹出内置浏览器（用于站点无法内嵌登录、或已有现成 Cookie 的场景）。
   final bool manual;
+
+  /// 统一数据通道；为空时按 [sourceId] 构造书源驱动。
+  final SourceLoginDriver? driver;
+
+  /// profile 加载前的标题兜底（视频源传入源名）。
+  final String fallbackName;
 
   @override
   State<SourceLoginPage> createState() => _SourceLoginPageState();
 }
 
 class _SourceLoginPageState extends State<SourceLoginPage> {
+  late final SourceLoginDriver _driver =
+      widget.driver ?? BookSourceLoginDriver(widget.sourceId ?? 0);
+
   final Map<String, String> _form = <String, String>{};
   final TextEditingController _headerCtrl = TextEditingController();
 
@@ -75,7 +95,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       _error = null;
     });
     try {
-      final profile = await SourceApi.loginProfile(widget.sourceId);
+      final profile = await _driver.profile();
       if (!mounted) return;
       _headerCtrl.text = '${profile['header'] ?? ''}';
       setState(() {
@@ -108,6 +128,13 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         _loading = false;
       });
     }
+  }
+
+  String get _title {
+    final name = '${_profile?['sourceName'] ?? ''}'.trim();
+    if (name.isNotEmpty) return name;
+    if (widget.fallbackName.trim().isNotEmpty) return widget.fallbackName.trim();
+    return _driver.fallbackTitle;
   }
 
   void _snack(String message) {
@@ -153,15 +180,15 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     }
   }
 
-  Future<void> _login() => _run(() => SourceApi.login(widget.sourceId, _form));
+  Future<void> _login() => _run(() => _driver.login(_form));
 
   Future<void> _saveHeader() => _run(
-        () => SourceApi.saveLoginHeader(widget.sourceId, _headerCtrl.text),
+        () => _driver.saveHeader(_headerCtrl.text),
       );
 
   Future<void> _check() => _run(
         () async {
-          final result = await SourceApi.checkLogin(widget.sourceId, '');
+          final result = await _driver.check('');
           if (mounted) setState(() => _probe = result);
           return <String, dynamic>{
             'message': '${result['detail'] ?? ''}',
@@ -194,7 +221,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     );
     if (ok != true) return;
     await _run(() async {
-      await SourceApi.clearLogin(widget.sourceId, withForm);
+      await _driver.clear(withForm);
       return <String, dynamic>{'message': '已清除登录态'};
     });
   }
@@ -206,16 +233,18 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     // 点「完成」后自动读回含 HttpOnly 的 cookie。
     // 其余平台保留「复制地址 + 粘贴请求头」的兜底路径。
     if (WebViewBridge.supported) {
-      final headers = await SourceApi.loginHeaders(widget.sourceId);
+      final headers = await _driver.loginHeaders();
       if (!mounted) return;
       final result = await Navigator.of(context).push<Map<String, dynamic>>(
         MaterialPageRoute(
           fullscreenDialog: true,
           builder: (_) => SourceLoginWebViewPage(
-            sourceId: widget.sourceId,
-            sourceName: '${_profile?['sourceName'] ?? '书源登录'}',
+            sourceName: _title,
             loginUrl: url,
             headers: headers,
+            importCookies: (cookie, userAgent, jar) =>
+                _driver.importWebCookies(cookie, userAgent, jar),
+            importTokens: (tokens) => _driver.importWebTokens(tokens),
           ),
         ),
       );
@@ -235,7 +264,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('这个书源只能人工登录。请复制下面的地址，在浏览器里登录，'
+            Text('这个${_driver.kindLabel}只能人工登录。请复制下面的地址，在浏览器里登录，'
                 '然后把「网络」面板里的请求头（含 Cookie 那一行）粘贴到本页下方。'),
             const SizedBox(height: 12),
             SelectableText(url, style: const TextStyle(fontSize: 12)),
@@ -263,7 +292,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('${_profile?['sourceName'] ?? '书源登录'}'),
+        title: Text(_title),
         actions: [
           if (!_manualView)
             IconButton(
@@ -376,8 +405,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
                   onPressed: _busy
                       ? null
                       : () => _run(
-                            () => SourceApi.runLoginAction(
-                              widget.sourceId,
+                            () => _driver.runAction(
                               '${button['action'] ?? ''}',
                               _form,
                             ),
@@ -428,7 +456,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         _manualView
             ? '直接粘贴 Cookie 或整段 HTTP 请求头即可保存，无需打开登录页'
             : expanded
-                ? '该书写源没有配置登录地址，只能从浏览器复制请求头'
+                ? '该${_driver.kindLabel}没有配置登录地址，只能从浏览器复制请求头'
                 : '兜底方式：手动粘贴 Cookie 或从浏览器复制请求头',
         style: TextStyle(fontSize: 12, color: scheme.outline),
       ),
@@ -514,7 +542,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
             ),
             const SizedBox(height: 8),
             _kv('登录方式', kindLabel),
-            _kv('书源地址', '${profile['sourceUrl'] ?? ''}'),
+            _kv('${_driver.kindLabel}地址', '${profile['sourceUrl'] ?? ''}'),
             if ('${profile['cookieMask'] ?? ''}'.isNotEmpty)
               _kv('Cookie', '${profile['cookieMask']}'),
             if ('${profile['info'] ?? ''}'.isNotEmpty)

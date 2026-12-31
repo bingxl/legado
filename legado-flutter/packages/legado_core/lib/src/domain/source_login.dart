@@ -1,4 +1,15 @@
 import 'row_utils.dart';
+import 'source_kind.dart';
+
+/// 登录回执在 `source_login` 表里的规范键：`<kind>:<url>`。
+///
+/// 同一地址可以同时是书源与视频源，加 kind 前缀后 Cookie 之外的粘贴请求头、
+/// 登录回执各有独立行，不会互相覆盖。
+String sourceLoginKey(SourceKind kind, String url) => '${kind.wire}:$url';
+
+/// 旧版键：书源直接用裸 `url`；视频源 v1 用 `video:<url>`（与规范键相同）。
+String legacySourceLoginKey(SourceKind kind, String url) =>
+    kind == SourceKind.video ? 'video:$url' : url;
 
 /// 书源登录态补充信息。
 ///

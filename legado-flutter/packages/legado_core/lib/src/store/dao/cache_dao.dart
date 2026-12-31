@@ -43,6 +43,21 @@ class CacheDao {
         ['$prefix*'],
       );
 
+  /// 按**字面前缀**删除缓存（前缀含 `_`、`%`、`[` 等字符也安全）。
+  ///
+  /// 与 [deleteByPrefix] 的 GLOB 不同：这里用 `substr` 精确比较前缀，
+  /// 因为源地址里常带 `_` 和 `?`，拿它拼 GLOB/LIKE 通配会误删别的键。
+  void deleteTextPrefix(String prefix) {
+    if (prefix.isEmpty) return;
+    final rows = _db.select(
+      'select `key` from `$_table` where substr(`key`, 1, ?) = ?',
+      [prefix.length, prefix],
+    );
+    for (final row in rows) {
+      _db.execute('delete from `$_table` where `key` = ?', [row['key']]);
+    }
+  }
+
   /// 删除某个书源/订阅源的全部变量（`v_` / `userInfo_` / `loginHeader_` / `sourceVariable_`）。
   void deleteSourceVariables(String key) => _db.execute(
         "delete from `$_table` where `key` like 'v_' || ? || '_%' "

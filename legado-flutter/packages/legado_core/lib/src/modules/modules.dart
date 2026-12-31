@@ -8,6 +8,7 @@ import '../service/login/login_module.dart';
 import '../service/reader/reader_module.dart';
 import '../service/replacerule/replace_rule_module.dart';
 import '../service/rss/rss_module.dart';
+import '../service/source/source_admin_module.dart';
 import '../service/source/source_debug_module.dart';
 import '../service/source/source_fetch_module.dart';
 import '../service/source/source_module.dart';
@@ -42,6 +43,7 @@ List<CoreModule> buildModules() => [
   SourceFetchModule(),
   SourceDebugModule(),
   LoginModule(),
+  SourceAdminModule(),
   RssModule(),
   WebDAVModule(),
   ExportModule(),

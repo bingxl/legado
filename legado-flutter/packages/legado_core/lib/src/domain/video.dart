@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'import_failure.dart';
 import 'row_utils.dart';
 import 'video_source.dart';
 
@@ -633,24 +634,40 @@ class VideoHistoryView {
 }
 
 /// 导入 / 校验结果。
+///
+/// `added/updated/failed/errors` 是 v1 契约字段（旧 UI/脚本照常读）；
+/// `skipped` 与结构化的 `failures` 为统一导入管线新增（对齐书源 `SourceImportResult`）。
 class VideoImportResult {
   const VideoImportResult({
     this.added = 0,
     this.updated = 0,
     this.failed = 0,
+    this.skipped = 0,
     this.errors = const [],
+    this.failures = const [],
+    this.sources = const [],
   });
 
   final int added;
   final int updated;
   final int failed;
+  final int skipped;
   final List<String> errors;
+
+  /// 结构化失败条目（`{name,url,reason}`），与书源导入结果同形。
+  final List<ImportFailure> failures;
+
+  /// 本次成功新增/更新的视频源简报。
+  final List<VideoSourceView> sources;
 
   Map<String, Object?> toJson() => {
         'added': added,
         'updated': updated,
         'failed': failed,
+        'skipped': skipped,
         'errors': errors,
+        'failures': [for (final failure in failures) failure.toJson()],
+        'sources': [for (final source in sources) source.toJson()],
       };
 }
 

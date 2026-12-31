@@ -140,14 +140,14 @@ return [{ url: 'https://cdn.example.com/' + epUrl.split('/').pop() + '.mp4' }];'
     expect(result.streams.single.format, 'hls');
   });
 
-  test('java.put/get 变量持久化到 v_<videoSourceUrl>_<key>', () async {
+  test('java.put/get 变量持久化到 v_video_<videoSourceUrl>_<key>', () async {
     saveSource({
       'ruleVideoPlay': {
         'streams': r'''@js:java.put('tok', 'abc'); return [{url:'https://cdn.example.com/a.m3u8'}];''',
       },
     });
     await fetch.fetchStreams(base, '$base/work/1', 'video:1');
-    expect(daos.cache.get('v_${base}_tok')?.value, 'abc');
+    expect(daos.cache.get('v_video_${base}_tok')?.value, 'abc');
 
     saveSource({
       'ruleVideoPlay': {
@@ -158,6 +158,22 @@ return [{url:'https://cdn.example.com/b.m3u8'}];''',
     });
     final result = await fetch.fetchStreams(base, '$base/work/1', 'video:1');
     expect(result.streams.single.url, 'https://cdn.example.com/b.m3u8');
+  });
+
+  test('旧键 v_<videoSourceUrl>_<key> 仍可回落读取，新写入不再覆盖书源变量', () async {
+    daos.cache.put('v_${base}_legacy', 'old-val');
+    saveSource({
+      'ruleVideoPlay': {
+        'streams': r'''@js:
+if (java.get('legacy') !== 'old-val') throw new Error('旧键未回落');
+java.put('fresh', 'new-val');
+return [{url:'https://cdn.example.com/c.m3u8'}];''',
+      },
+    });
+    final result = await fetch.fetchStreams(base, '$base/work/1', 'video:1');
+    expect(result.streams.single.url, 'https://cdn.example.com/c.m3u8');
+    expect(daos.cache.get('v_video_${base}_fresh')?.value, 'new-val');
+    expect(daos.cache.get('v_${base}_fresh'), isNull);
   });
 
   test('loginCheckJs 作为响应体变换钩子（return 新字符串 / 改 result.body）', () async {

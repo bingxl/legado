@@ -168,7 +168,7 @@ void main() {
     expect(lastCookie, contains('a=1'));
   });
 
-  test('ImportWebTokens 落 v_<videoSourceUrl>_<key>，空值清除', () async {
+  test('ImportWebTokens 落 v_video_<videoSourceUrl>_<key>，空值清除', () async {
     saveSource('$base/tok', {'loginUrl': '$base/login'});
     final result = await login.importWebTokens('$base/tok', {
       'access_token': 'tok-abc',
@@ -176,11 +176,11 @@ void main() {
     });
     expect(result.ok, true);
     expect(result.loggedIn, true);
-    expect(daos.cache.get('v_$base/tok_access_token')?.value, 'tok-abc');
-    expect(daos.cache.get('v_$base/tok_refresh_token')?.value, 'ref-xyz');
+    expect(daos.cache.get('v_video_$base/tok_access_token')?.value, 'tok-abc');
+    expect(daos.cache.get('v_video_$base/tok_refresh_token')?.value, 'ref-xyz');
 
     await login.importWebTokens('$base/tok', {'access_token': ''});
-    expect(daos.cache.get('v_$base/tok_access_token'), isNull);
+    expect(daos.cache.get('v_video_$base/tok_access_token'), isNull);
   });
 
   test('LoginHeaders 合并源 header 与粘贴头，剔除 Cookie', () async {

@@ -213,6 +213,20 @@ void main() {
       expect(SourceUtils.importSummary({'imported': 1}), '新增 1 / 更新 0 / 跳过 0');
     });
 
+    test('视频源旧结果键 added 同样可汇总', () {
+      expect(
+        SourceUtils.importSummary({
+          'added': 2,
+          'updated': 1,
+          'skipped': 0,
+          'failures': [
+            {'name': 'x', 'reason': 'y'},
+          ],
+        }),
+        '新增 2 / 更新 1 / 跳过 0 / 失败 1',
+      );
+    });
+
     test('第一条失败原因', () {
       expect(
         SourceUtils.firstImportFailure({

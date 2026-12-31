@@ -237,15 +237,16 @@ class VideoLoginService {
     Map<String, String> tokens,
   ) async {
     final source = _fetch.requireSource(sourceUrl);
-    final prefix = 'v_${source.videoSourceUrl}_';
     for (final entry in tokens.entries) {
       final key = entry.key.trim();
       if (key.isEmpty) continue;
       final value = entry.value.trim();
+      final cacheKey = videoVarKey(source.videoSourceUrl, key);
       if (value.isEmpty) {
-        _daos.cache.delete('$prefix$key');
+        _daos.cache.delete(cacheKey);
+        _daos.cache.delete(videoVarLegacyKey(source.videoSourceUrl, key));
       } else {
-        _daos.cache.put('$prefix$key', value);
+        _daos.cache.put(cacheKey, value);
       }
     }
     final hasToken = tokens.values.any((v) => v.trim().isNotEmpty);

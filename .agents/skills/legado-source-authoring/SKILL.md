@@ -10,12 +10,14 @@ description: 编写、调试与修复 legado 书源与视频源（sources/*.json
 > `legado_core` 或 app 里。软件只提供"能表达任意站点"的通用机制。
 >
 > 书源（小说/漫画）字段见 `legado-flutter/docs/书源字段表.md`；视频源字段见 `docs/视频源字段表.md`，
-> 制作方法与标准见 `docs/视频源制作指南.md`，站点笔记见 `docs/视频源笔记/`。
+> 制作方法与标准见 `docs/视频源制作指南.md`，站点笔记见 `sources/docs/视频源笔记/`。
 
 ## 0. 红线（先看这条，再动手）
 
 **编写 / 调试 / 测试书源与视频源期间，禁止修改项目代码**——`legado_core`、`legado-flutter/app`、
-`scripts/`、`docs/` 一律不动，只允许改 `sources/*.json`（以及 `tmp/` 下的探针脚本）。
+`scripts/`、`docs/` 一律不动，只允许改 `sources/`（私有 submodule，含 `sources/*.json` 与
+`sources/docs/书源笔记/`、`sources/docs/视频源笔记/`）以及 `tmp/` 下的探针脚本。
+改完在 submodule 内提交，再回主仓库更新 `sources` gitlink。
 
 - 书源/视频源报错的第一嫌疑**永远是源自己**：选择器、规则语法、`header`、内嵌 JSON 的宽松解析、
   `bookUrlPattern` 越界命中、视频源的签名/时间戳、登录态、选集 `epId`、候选流字段与 `decrypt` 钩子。
@@ -50,7 +52,7 @@ description: 编写、调试与修复 legado 书源与视频源（sources/*.json
 - 与站点无关的环境信息（本机代理 / IP / 目录）、AI 自述、TODO 长清单。
 
 详细研究笔记（签名算法、解密流程、逆向结论、接口探测记录）落在
-`docs/书源笔记/<源名>.md` 与 `docs/视频源笔记/<源名>.md`，临时探测记录放 `tmp/`；
+`sources/docs/书源笔记/<源名>.md` 与 `sources/docs/视频源笔记/<源名>.md`，临时探测记录放 `tmp/`；
 **不要塞进 JSON 字段**——那会让源 JSON 自重、导入导出与列表预览都变差。
 `Source.Validate` / `Video.Source.Validate` 会自动追加错误段，错误信息不要手写进备注。
 
@@ -315,6 +317,6 @@ dart run legado_cli:legado --home ../tmp/legado-video-dev call Video.ClearExplor
 - [ ] 响应级加密：`decrypt.manifest` / `decrypt.key` 随候选流下发，回环验证清单明文、key 16 字节、分片可解
 - [ ] 回环播放链路按标准 URL 解析实际请求过主清单、子清单、key 与一条分片
 - [ ] 匿名态不崩溃、登录态有数据；`header` 不含 `Cookie`；非视频目录项点播给出明确原因且不发请求
-- [ ] `videoSourceComment` ≤200 字符只写维护要点；细节进 `docs/视频源笔记/<源名>.md`
+- [ ] `videoSourceComment` ≤200 字符只写维护要点；细节进 `sources/docs/视频源笔记/<源名>.md`
 - [ ] 站点知识全部在源 JSON（及生成器）里，未改 `legado_core` / app / `scripts/`
 - [ ] 真实数据目录写库前已备份、验证通过后已更新

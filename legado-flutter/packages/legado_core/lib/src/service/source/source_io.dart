@@ -4,27 +4,10 @@ import '../../domain/domain.dart';
 import '../../store/dao/book_source_dao.dart';
 import '../../store/database.dart';
 import '../../store/store.dart';
+import 'source_import_core.dart';
 
-/// 导入失败的一条记录。
-///
-/// [name] 是书源名；解析阶段就拿不到书源名时（整份 JSON 坏掉、数组项不是对象），
-/// 多文件导入会用**来源文件名**兜底，这样 UI 能直接说清是哪个文件出的错。
-class ImportFailure {
-  const ImportFailure({this.name = '', this.url = '', required this.reason});
-
-  final String name;
-  final String url;
-  final String reason;
-
-  Map<String, Object?> toJson() => {
-        'name': name,
-        'url': url,
-        'reason': reason,
-      };
-
-  @override
-  String toString() => 'ImportFailure($name / $url: $reason)';
-}
+export 'source_import_core.dart'
+    show ImportFailure, ParsedImportText, SourceTextParser, fetchSourceTextFromUrl;
 
 /// 书源简报，对应契约 `SourceView`（列表场景 `raw` 恒为空串）。
 class SourceView {
@@ -260,16 +243,16 @@ class SourceIoService {
     bool overwrite = false,
     List<String> labels = const [],
   }) async {
-    final maps = <Map<String, Object?>>[];
-    final failures = <ImportFailure>[];
-    var lineSkipped = 0;
-    for (var i = 0; i < texts.length; i++) {
-      // 单段时不需要标签（粘贴导入不该报「第 1 个文件」）；
-      // 多段又没给文件名时按序号兜底，UI 才说得清是哪一段出错。
-      final raw = i < labels.length ? labels[i].trim() : '';
-      final label = raw.isEmpty && texts.length > 1 ? '第 ${i + 1} 个文件' : raw;
-      lineSkipped += _parseInto(texts[i], maps, failures, sourceLabel: label);
-    }
+    // 解析交给书源/视频源共用的 SourceTextParser：BOM、注释、尾逗号、包装键、
+    // 逐行 URL 跳过与逐条失败归属都在那里，视频源走同一段逻辑。
+    final parsed = SourceTextParser.parseMany(
+      texts,
+      labels: labels,
+      wrapperKeys: SourceTextParser.bookWrapperKeys,
+    );
+    final maps = parsed.maps;
+    final failures = [...parsed.failures];
+    final lineSkipped = parsed.skippedUrlLines;
     // 一条书源都没解析出来、也没有任何错误、并且连订阅 URL 都没跳到：
     // 说明输入里根本没有可导入内容（空数组、空对象）。
     // 全 URL 的订阅清单不算这种情况 —— 它按 `skipped` 正常返回。
@@ -284,50 +267,6 @@ class SourceIoService {
       lineSkipped: lineSkipped,
       failures: failures,
     );
-  }
-
-  /// 解析一段文本：书源 map 追加进 [out]，错误追加进 [failures]。
-  ///
-  /// 返回被跳过的订阅 URL 行数。[sourceLabel] 见 [importManyTexts]。
-  int _parseInto(
-    String text,
-    List<Map<String, Object?>> out,
-    List<ImportFailure> failures, {
-    String sourceLabel = '',
-  }) {
-    final local = <ImportFailure>[];
-    final trimmed = _stripBomAndLeadingComments(text).trim();
-    var skipped = 0;
-
-    if (trimmed.isEmpty) {
-      local.add(const ImportFailure(reason: '输入为空'));
-    } else {
-      final first = trimmed.codeUnitAt(0);
-      if (first == 0x7B /* { */ || first == 0x5B /* [ */) {
-        Object? decoded;
-        try {
-          decoded = jsonDecode(_lenientJson(trimmed));
-        } on FormatException catch (e) {
-          local.add(ImportFailure(reason: 'JSON 解析失败: ${e.message}'));
-        }
-        if (decoded != null) _collectSources(decoded, out, local);
-      } else {
-        skipped = _collectFromLines(trimmed, local);
-      }
-    }
-
-    for (final failure in local) {
-      failures.add(
-        sourceLabel.isEmpty || failure.name.isNotEmpty
-            ? failure
-            : ImportFailure(
-                name: sourceLabel,
-                url: failure.url,
-                reason: failure.reason,
-              ),
-      );
-    }
-    return skipped;
   }
 
   /// 把解析出的书源落库，整批一个事务。
@@ -441,7 +380,7 @@ class SourceIoService {
 
   static Map<String, Object?> _tryDecodeMap(String text) {
     try {
-      final decoded = jsonDecode(_lenientJson(text));
+      final decoded = jsonDecode(lenientJson(text));
       if (decoded is Map) return decoded.cast<String, Object?>();
     } on FormatException {
       // 落到下面的空 map：调用方会按「缺少 bookSourceUrl」报错。
@@ -455,73 +394,6 @@ class SourceIoService {
     return value.toString();
   }
 
-  void _collectSources(
-    Object? decoded,
-    List<Map<String, Object?>> out,
-    List<ImportFailure> failures,
-  ) {
-    if (decoded is List) {
-      _appendList(decoded, out, failures, '第 %d 项不是对象');
-      return;
-    }
-    if (decoded is Map) {
-      final map = decoded.cast<String, Object?>();
-      // Legado 备份文件：只取 bookSource，其余键（bookSourceSub 等）忽略。
-      for (final key in const ['bookSource', 'sources']) {
-        final wrapped = map[key];
-        if (wrapped is List) {
-          _appendList(wrapped, out, failures, '$key 第 %d 项不是对象');
-          return;
-        }
-      }
-      out.add(map);
-      return;
-    }
-    failures.add(const ImportFailure(reason: '顶层不是对象或数组'));
-  }
-
-  void _appendList(
-    List<dynamic> list,
-    List<Map<String, Object?>> out,
-    List<ImportFailure> failures,
-    String reasonPattern,
-  ) {
-    for (var i = 0; i < list.length; i++) {
-      final item = list[i];
-      if (item is Map) {
-        out.add(item.cast<String, Object?>());
-      } else {
-        failures.add(ImportFailure(
-          reason: reasonPattern.replaceFirst('%d', '${i + 1}'),
-        ));
-      }
-    }
-  }
-
-  /// 收集逐行输入里的 URL，返回被跳过的行数。
-  int _collectFromLines(String text, List<ImportFailure> failures) {
-    var skipped = 0;
-    final lines = text.split(RegExp(r'\r?\n'));
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i].trim();
-      if (line.isEmpty) continue;
-      if (line.startsWith('//') || line.startsWith('#')) continue;
-      if (_looksLikeUrl(line)) {
-        skipped++;
-        continue;
-      }
-      failures.add(ImportFailure(
-        url: line,
-        reason: '第 ${i + 1} 行不是合法书源或 URL',
-      ));
-    }
-    return skipped;
-  }
-
-  static bool _looksLikeUrl(String line) {
-    final lower = line.toLowerCase();
-    return lower.startsWith('http://') || lower.startsWith('https://');
-  }
 }
 
 /// 书源分组及其书源数量，对应契约 `SourceGroupView`。
@@ -533,89 +405,3 @@ class SourceGroupView {
 
   Map<String, Object?> toJson() => {'name': name, 'count': count};
 }
-
-/// 去掉 BOM 与文件开头的整行注释（`//` / `#`）。
-String _stripBomAndLeadingComments(String input) {
-  var text = input;
-  if (text.startsWith('\uFEFF')) {
-    text = text.substring(1);
-  }
-  while (true) {
-    final left = text.trimLeft();
-    if (!left.startsWith('//') && !left.startsWith('#')) {
-      return left;
-    }
-    final newline = left.indexOf('\n');
-    if (newline < 0) return '';
-    text = left.substring(newline + 1);
-  }
-}
-
-/// 宽松 JSON 预处理。
-///
-/// 真实书源文件里确实存在三类脏数据：
-/// - UTF-8 BOM
-/// - 尾部多余逗号 `,}` / `,]`
-/// - `//` 行注释
-///
-/// 逐字符扫描而不是正则：必须先知道「当前是否在字符串里」，
-/// 否则 `https://...` 里的 `//` 会被当成注释，整份文件直接解析失败。
-String _lenientJson(String input) {
-  var text = input;
-  if (text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF) {
-    text = text.substring(1);
-  }
-
-  final buffer = StringBuffer();
-  var inString = false;
-  var escaped = false;
-  var i = 0;
-  while (i < text.length) {
-    final ch = text[i];
-
-    if (inString) {
-      buffer.write(ch);
-      if (escaped) {
-        escaped = false;
-      } else if (ch == r'\') {
-        escaped = true;
-      } else if (ch == '"') {
-        inString = false;
-      }
-      i++;
-      continue;
-    }
-
-    if (ch == '"') {
-      inString = true;
-      buffer.write(ch);
-      i++;
-      continue;
-    }
-
-    if (ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
-      while (i < text.length && text[i] != '\n') {
-        i++;
-      }
-      continue;
-    }
-
-    if (ch == ',') {
-      var j = i + 1;
-      while (j < text.length && _isJsonSpace(text[j])) {
-        j++;
-      }
-      if (j < text.length && (text[j] == ']' || text[j] == '}')) {
-        i++; // 丢掉尾部逗号
-        continue;
-      }
-    }
-
-    buffer.write(ch);
-    i++;
-  }
-  return buffer.toString();
-}
-
-bool _isJsonSpace(String ch) =>
-    ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';

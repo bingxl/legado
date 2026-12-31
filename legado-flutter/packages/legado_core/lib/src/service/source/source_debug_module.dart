@@ -10,6 +10,16 @@ import 'source_fetch_module.dart';
 /// **同一个** service 实例（`SourceFetchModule.instance.service`），
 /// 另起一份会让「调试看到的行为」与「真实抓取」不是同一套。
 class SourceDebugModule extends CoreModule {
+  static SourceDebugModule? instance;
+  SourceDebugService? _service;
+
+  /// 调试服务实例（`SourceAdmin.DebugRun` 书源分支复用它）。
+  SourceDebugService get service {
+    final service = _service;
+    if (service == null) throw StateError('sourcedebug 模块尚未 register');
+    return service;
+  }
+
   @override
   String get name => 'sourcedebug';
 
@@ -21,6 +31,8 @@ class SourceDebugModule extends CoreModule {
     final fetchModule = SourceFetchModule.instance;
     if (fetchModule == null) throw StateError('书源调试依赖 sourcefetch');
     final service = SourceDebugService(fetch: fetchModule.service);
+    _service = service;
+    instance = this;
 
     registry.method(
       'SourceDebug.Run',

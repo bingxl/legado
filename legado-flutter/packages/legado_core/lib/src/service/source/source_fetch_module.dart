@@ -44,6 +44,8 @@ class SourceFetchModule extends CoreModule {
       daos: store.daos,
       shelf: shelf.service,
       homeDir: ctx.homeDir,
+      // 与书源管理、视频源、登录域共用同一网络层（Cookie/UA 覆盖表一份）。
+      net: store.sharedNet,
     );
     _fetch = fetch;
     instance = this;

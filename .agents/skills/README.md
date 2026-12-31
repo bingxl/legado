@@ -45,8 +45,8 @@ skill **不重复**已有文档，只指路：
 | 书源语法手册 | `docs/书源语法文档.md` |
 | 视频源字段契约、错误码、解密钩子 | `docs/视频源字段表.md` |
 | 视频源制作方法、流程与验收标准 | `docs/视频源制作指南.md` |
-| 视频源站点研究笔记 | `docs/视频源笔记/README.md` |
-| 书源/视频源站点研究笔记 | `docs/书源笔记/README.md` |
+| 视频源站点研究笔记 | `sources/docs/视频源笔记/README.md` |
+| 书源/视频源站点研究笔记 | `sources/docs/书源笔记/README.md` |
 | 内核方法名与参数 | `legado-flutter/docs/方法契约表.md`（唯一契约） |
 | 服务层写法约定 | `legado-flutter/docs/服务层约定.md` |
 | 多 Agent 目录所有权 | `legado-flutter/docs/并行开发契约.md` |

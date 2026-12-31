@@ -1,12 +1,10 @@
-import 'dart:convert';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/bridge/legado_client.dart';
 import 'source_api.dart';
 import 'source_debug_page.dart';
 import 'source_edit_page.dart';
+import 'source_import_sheet.dart';
 import 'source_login_page.dart';
 import 'source_utils.dart';
 
@@ -843,50 +841,38 @@ class _SourceListPageState extends State<SourceListPage> {
   }
 
   Future<void> _showCreateSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.add_box_outlined),
-              title: const Text('新建书源'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _openCreate();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.content_paste_go),
-              title: const Text('粘贴 JSON 导入'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _importFromText();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.folder_open_outlined),
-              title: const Text('从文件导入'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _importFromFile();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: const Text('从 URL 导入'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _importFromUrl();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
+    final req = await showSourceImportSheet(
+      context,
+      kindLabel: '书源',
+      showCreate: true,
+      onCreate: _openCreate,
     );
+    if (req == null || !mounted) return;
+    if (req.mode == SourceImportMode.paste && req.text.trim().isEmpty) {
+      _snack('内容为空');
+      return;
+    }
+    switch (req.mode) {
+      case SourceImportMode.paste:
+        await _runImport(() => SourceApi.importText(
+              req.text,
+              overwrite: req.overwrite,
+            ));
+        break;
+      case SourceImportMode.file:
+        await _runImport(() => SourceApi.importFiles(
+              req.texts,
+              labels: req.labels,
+              overwrite: req.overwrite,
+            ));
+        break;
+      case SourceImportMode.url:
+        await _runImport(() => SourceApi.importFromUrl(
+              req.url,
+              overwrite: req.overwrite,
+            ));
+        break;
+    }
   }
 
   Future<void> _openCreate() async {
@@ -894,254 +880,6 @@ class _SourceListPageState extends State<SourceListPage> {
       context,
     ).push<bool>(MaterialPageRoute(builder: (_) => const SourceEditPage()));
     if (changed == true) await _reload();
-  }
-
-  Future<void> _importFromText() async {
-    final controller = TextEditingController();
-    String? pastedText;
-    var overwrite = true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _DialogControllerScope(
-        controller: controller,
-        child: StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            title: const Text('粘贴书源 JSON'),
-            content: SizedBox(
-              width: 560,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: controller,
-                    minLines: 6,
-                    maxLines: 12,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: '支持单个书源对象、书源数组或备份文件',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: overwrite,
-                    onChanged: (v) => setLocal(() => overwrite = v),
-                    title: const Text('覆盖同地址书源'),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  pastedText = controller.text;
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('导入'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (ok != true) return;
-    final text = pastedText ?? '';
-    if (text.trim().isEmpty) {
-      _snack('内容为空');
-      return;
-    }
-    await _runImport(() => SourceApi.importText(text, overwrite: overwrite));
-  }
-
-  Future<void> _importFromUrl() async {
-    final controller = TextEditingController();
-    String? inputUrl;
-    var overwrite = true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _DialogControllerScope(
-        controller: controller,
-        child: StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            title: const Text('从 URL 导入'),
-            content: SizedBox(
-              width: 520,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: controller,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: '书源 JSON 地址',
-                      hintText: 'https://…/bookSource.json',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: overwrite,
-                    onChanged: (v) => setLocal(() => overwrite = v),
-                    title: const Text('覆盖同地址书源'),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  inputUrl = controller.text.trim();
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('导入'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    final url = inputUrl ?? '';
-    if (ok != true || url.isEmpty) return;
-    await _runImport(() => SourceApi.importFromUrl(url, overwrite: overwrite));
-  }
-
-  /// 从本地文件导入，支持一次选多个文件。
-  ///
-  /// 选择器只负责拿文本，去重/落库仍走 core。多选时**读取成功的内容一次提交**
-  /// （内核一次事务），读失败的文件单独计数并跳过 —— 一个坏文件不该拖垮整批。
-  Future<void> _importFromFile() async {
-    List<PlatformFile> picked;
-    try {
-      picked = await FilePicker.pickFiles(
-        dialogTitle: '选择书源 JSON 文件（可多选）',
-        type: FileType.custom,
-        allowedExtensions: const ['json', 'txt'],
-      );
-    } catch (e) {
-      _snack('打开文件失败: $e');
-      return;
-    }
-    if (!mounted || picked.isEmpty) return;
-
-    final texts = <String>[];
-    final labels = <String>[];
-    final unreadable = <String>[];
-    for (final file in picked) {
-      try {
-        // Android 的 content:// 没有可读 path；file_picker 统一封装成 readAsBytes。
-        final text = utf8.decode(await file.readAsBytes(), allowMalformed: true);
-        if (text.trim().isEmpty) {
-          unreadable.add('${file.name}（内容为空）');
-          continue;
-        }
-        texts.add(text);
-        labels.add(file.name);
-      } catch (e) {
-        unreadable.add('${file.name}（$e）');
-      }
-    }
-    if (!mounted) return;
-    if (texts.isEmpty) {
-      _snack('没有可导入的内容：${unreadable.join('、')}');
-      return;
-    }
-
-    var overwrite = true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final scheme = Theme.of(ctx).colorScheme;
-          return AlertDialog(
-            title: const Text('导入书源文件'),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    labels.length == 1 ? labels.single : '共 ${labels.length} 个文件',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (labels.length > 1) ...[
-                    const SizedBox(height: 4),
-                    for (final name in labels.take(5))
-                      Text(
-                        '· $name',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    if (labels.length > 5)
-                      Text(
-                        '…等 ${labels.length} 个文件',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
-                  if (unreadable.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      '${unreadable.length} 个文件读取失败，已跳过：${unreadable.first}',
-                      style: TextStyle(fontSize: 12, color: scheme.error),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: overwrite,
-                    onChanged: (v) => setLocal(() => overwrite = v),
-                    title: const Text('覆盖同地址书源'),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('导入'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (ok != true) return;
-    await _runImport(
-      () => SourceApi.importFiles(
-        texts,
-        labels: labels,
-        overwrite: overwrite,
-      ),
-    );
   }
 
   /// 执行导入并展示汇总结果。

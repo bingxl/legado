@@ -2,7 +2,7 @@
 
 > 字段契约见 `docs/视频源字段表.md`，制作流程与验收标准见 `docs/视频源制作指南.md`。
 > 下面的模板只演示**结构**，域名、接口路径、签名公式、字段名必须按目标站点实际响应填写。
-> 参考实现：`sources/icourse163_video_source.json`（笔记 `docs/视频源笔记/icourse163.md`）。
+> 参考实现：`sources/icourse163_video_source.json`（笔记 `sources/docs/视频源笔记/icourse163.md`）。
 
 ## 形态速判
 

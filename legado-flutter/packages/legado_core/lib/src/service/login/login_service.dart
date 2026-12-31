@@ -172,13 +172,36 @@ class LoginService {
   final StoreDaos _daos;
   final SourceFetchService _fetch;
 
+  static const SourceKind _bookKind = SourceKind.book;
+
+  /// 书源登录回执的规范键 `book:<url>`；旧键（裸 url）由 DAO 自动回落读取。
+  String _recKey(String url) => sourceLoginKey(_bookKind, url);
+
+  SourceLoginRecord? _rec(String url) =>
+      _daos.sourceLogin.getFor(_bookKind, url);
+
+  void _saveRec(String url, {String? header, required String info}) {
+    _daos.sourceLogin.put(SourceLoginRecord(
+      bookSourceUrl: _recKey(url),
+      header: header ?? _rec(url)?.header ?? '',
+      info: info,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+  }
+
+  void _clearRecInfo(String url) {
+    _daos.sourceLogin.clearInfo(_recKey(url));
+    final legacy = legacySourceLoginKey(_bookKind, url);
+    if (legacy != _recKey(url)) _daos.sourceLogin.clearInfo(legacy);
+  }
+
   // ----------------------------------------------------------------------
   // 读
   // ----------------------------------------------------------------------
 
   LoginProfileView profile(int sourceId) {
     final source = _fetch.requireSource(sourceId);
-    final record = _daos.sourceLogin.get(source.bookSourceUrl);
+    final record = _rec(source.bookSourceUrl);
     final loginUrl = (source.loginUrl ?? '').trim();
     final hasCookie = _hasCookie(source);
     return LoginProfileView(
@@ -199,8 +222,7 @@ class LoginService {
   }
 
   String header(int sourceId) =>
-      _daos.sourceLogin.get(_fetch.requireSource(sourceId).bookSourceUrl)?.header ??
-      '';
+      _rec(_fetch.requireSource(sourceId).bookSourceUrl)?.header ?? '';
 
   /// 加载网页登录页时应带的请求头（书源 `header` + 用户粘贴的请求头）。
   ///
@@ -276,7 +298,7 @@ class LoginService {
     final url = source.bookSourceUrl;
     final text = header.trim();
     if (text.isEmpty) {
-      _daos.sourceLogin.delete(url);
+      _daos.sourceLogin.deleteFor(_bookKind, url);
       return LoginResultView(
         ok: true,
         loggedIn: _hasCookie(source),
@@ -297,14 +319,7 @@ class LoginService {
         _log.warning('导入 cookie 失败: $e');
       }
     }
-    _daos.sourceLogin.put(
-      SourceLoginRecord(
-        bookSourceUrl: url,
-        header: text,
-        info: '手动粘贴请求头',
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
+    _saveRec(url, header: text, info: '手动粘贴请求头');
     final loggedIn = _hasCookie(source);
     return LoginResultView(
       ok: true,
@@ -399,14 +414,8 @@ class LoginService {
 
     await _fetch.persistCookies();
     final loggedIn = _hasCookie(source);
-    _daos.sourceLogin.put(
-      SourceLoginRecord(
-        bookSourceUrl: source.bookSourceUrl,
-        header: _daos.sourceLogin.get(source.bookSourceUrl)?.header ?? '',
-        info: loggedIn ? '网页登录完成' : '网页登录已导入 cookie',
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
+    _saveRec(source.bookSourceUrl,
+        info: loggedIn ? '网页登录完成' : '网页登录已导入 cookie');
     return LoginResultView(
       ok: true,
       loggedIn: loggedIn,
@@ -445,11 +454,8 @@ class LoginService {
       }
     }
     final hasToken = tokens.values.any((v) => v.trim().isNotEmpty);
-    final record = _daos.sourceLogin.get(source.bookSourceUrl) ??
-        SourceLoginRecord(bookSourceUrl: source.bookSourceUrl);
-    record.info = hasToken ? '网页登录完成（含 token）' : '网页登录已导入 cookie';
-    record.updatedAt = DateTime.now().millisecondsSinceEpoch;
-    _daos.sourceLogin.put(record);
+    _saveRec(source.bookSourceUrl,
+        info: hasToken ? '网页登录完成（含 token）' : '网页登录已导入 cookie');
     return LoginResultView(
       ok: true,
       loggedIn: hasToken || _hasCookie(source),
@@ -470,9 +476,9 @@ class LoginService {
       await _fetch.persistCookies();
     }
     if (withForm) {
-      _daos.sourceLogin.delete(source.bookSourceUrl);
+      _daos.sourceLogin.deleteFor(_bookKind, source.bookSourceUrl);
     } else {
-      _daos.sourceLogin.clearInfo(source.bookSourceUrl);
+      _clearRecInfo(source.bookSourceUrl);
     }
   }
 
@@ -631,14 +637,8 @@ class LoginService {
       await _fetch.persistCookies();
       final loggedIn = _hasCookie(source);
       final output = value == null ? '' : '$value';
-      _daos.sourceLogin.put(
-        SourceLoginRecord(
-          bookSourceUrl: source.bookSourceUrl,
-          header: _daos.sourceLogin.get(source.bookSourceUrl)?.header ?? '',
-          info: loggedIn ? '脚本登录成功' : '脚本已执行，未检测到 cookie',
-          updatedAt: DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
+      _saveRec(source.bookSourceUrl,
+          info: loggedIn ? '脚本登录成功' : '脚本已执行，未检测到 cookie');
       return LoginResultView(
         ok: true,
         loggedIn: loggedIn,
@@ -682,14 +682,8 @@ class LoginService {
       await _fetch.persistCookies();
       final loggedIn = _hasCookie(source);
       final ok = response.isSuccess && loggedIn;
-      _daos.sourceLogin.put(
-        SourceLoginRecord(
-          bookSourceUrl: source.bookSourceUrl,
-          header: _daos.sourceLogin.get(source.bookSourceUrl)?.header ?? '',
-          info: ok ? '接口登录成功' : '接口登录返回 HTTP ${response.statusCode}',
-          updatedAt: DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
+      _saveRec(source.bookSourceUrl,
+          info: ok ? '接口登录成功' : '接口登录返回 HTTP ${response.statusCode}');
       return LoginResultView(
         ok: response.isSuccess,
         loggedIn: loggedIn,
@@ -802,7 +796,7 @@ class LoginService {
   /// 新 cookie，表现就是「登录过了但抓取仍被要求验证」。cookie 已由
   /// CookieStore 管理，这里只保留 UA / Referer 等其余头。
   void _dropPastedCookieLine(BookSource source) {
-    final record = _daos.sourceLogin.get(source.bookSourceUrl);
+    final record = _rec(source.bookSourceUrl);
     if (record == null) return;
     final kept = <String>[];
     var dropped = false;
@@ -818,14 +812,7 @@ class LoginService {
       kept.add(trimmed);
     }
     if (!dropped) return;
-    _daos.sourceLogin.put(
-      SourceLoginRecord(
-        bookSourceUrl: source.bookSourceUrl,
-        header: kept.join('\n'),
-        info: record.info,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
+    _saveRec(source.bookSourceUrl, header: kept.join('\n'), info: record.info);
   }
 
   bool _hasCookie(BookSource source) {    final uri = Uri.tryParse(source.bookSourceUrl);

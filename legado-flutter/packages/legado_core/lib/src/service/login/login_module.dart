@@ -12,6 +12,16 @@ import 'login_service.dart';
 /// 依赖 `sourcefetch` 而不是自己建网络层：登录态必须和抓取共用同一个
 /// CookieStore，否则会出现「登录成功但正文仍要登录」的灵异现象。
 class LoginModule extends CoreModule {
+  static LoginModule? instance;
+  LoginService? _service;
+
+  /// 登录服务实例（`SourceAdmin.*` 统一登录域复用它，保证同一套登录语义）。
+  LoginService get service {
+    final service = _service;
+    if (service == null) throw StateError('login 模块尚未 register');
+    return service;
+  }
+
   @override
   String get name => 'login';
 
@@ -28,6 +38,8 @@ class LoginModule extends CoreModule {
       daos: store.daos,
       fetch: fetchModule.service,
     );
+    _service = service;
+    instance = this;
 
     registry.method(
       'SourceLogin.Profile',

@@ -19,11 +19,7 @@ import '../service_args.dart' as args_util;
 import 'video_debug_capture.dart';
 import 'video_explore_kinds.dart';
 
-/// 视频源登录回执（粘贴的请求头 + 登录回执）在 `source_login` 表里的键。
-///
-/// 加 `video:` 前缀：同一地址完全可能同时是书源与视频源（站点既给书又给课），
-/// 不带前缀会让两边的粘贴请求头互相覆盖。
-String videoLoginKey(String videoSourceUrl) => 'video:$videoSourceUrl';
+export '../../domain/video_source.dart' show videoLoginKey;
 
 /// 视频源抓取链路：发现 / 搜索 / 详情 / 选集 / 取流。
 ///
@@ -744,18 +740,25 @@ class VideoFetchService {
       getString: (rule) async => analyzerOf().getString(rule),
       getElements: (rule) async => analyzerOf().getElements(rule),
       getList: (rule) async => analyzerOf().getStringList(rule),
-      // java.put/get 持久化：键 `v_<videoSourceUrl>_<key>`，与书源变量表和
-      // WebView 回导 localStorage 凭证（Video.Login.ImportWebTokens）一致。
+      // java.put/get 持久化：键 `v_video_<videoSourceUrl>_<key>`（与书源
+      // `v_<url>_<key>` 分命名空间）；读取回落 v1 的旧键。
       onPutVariable: (key, value) {
-        final cacheKey = 'v_${source.videoSourceUrl}_$key';
+        final cacheKey = videoVarKey(source.videoSourceUrl, key);
+        final legacyKey = videoVarLegacyKey(source.videoSourceUrl, key);
         if (value == null) {
           _daos.cache.delete(cacheKey);
+          _daos.cache.delete(legacyKey);
         } else {
           _daos.cache.put(cacheKey, '$value');
         }
       },
-      onGetVariable: (key) =>
-          _daos.cache.get('v_${source.videoSourceUrl}_$key')?.value,
+      onGetVariable: (key) {
+        final value =
+            _daos.cache.get(videoVarKey(source.videoSourceUrl, key))?.value;
+        if (value != null) return value;
+        return _daos.cache.get(videoVarLegacyKey(source.videoSourceUrl, key))
+            ?.value;
+      },
       variables: vars,
       props: source.toJson(),
     );

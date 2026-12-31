@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../text/chinese_converter.dart';
 import 'js_exception.dart';
 import 'symmetric_crypto.dart';
 import 'values.dart';
@@ -46,7 +47,9 @@ JsHostObject createJavaObject({
   startBrowserAwait,
   /// `java.getVerificationCode(imageUrl)`：弹图片验证码对话框，返回用户输入的串。
   Object? Function(String imageUrl)? getVerificationCode,
-  /// 繁简转换（`t2s` 第二参为 true，`s2t` 为 false）。未注入时原样返回。
+  /// 繁简转换（`t2s` 第二参为 true，`s2t` 为 false）。默认走内置字表
+  /// （[ChineseConverter]），书源/视频源脚本无需额外配置即可用 `java.t2s` /
+  /// `java.s2t`；测试或宿主可传自定义实现覆盖。
   String Function(String text, {required bool toSimplified})? chineseConvert,
   /// 是否注入 `Packages.java.util.Arrays` 等 Rhino 风格的包对象。
   /// 默认 true —— 漫蛙等漫画源的解密脚本用 `Arrays.copyOfRange` 切 IV/密文。
@@ -64,6 +67,7 @@ JsHostObject createJavaObject({
   Object? Function(String key)? onGetVariable,
 }) {
   final store = variables ?? <String, Object?>{};
+  final convertChinese = chineseConvert ?? ChineseConverter.convert;
 
   JsHostObject host() {
     return JsHostObject(
@@ -156,15 +160,12 @@ JsHostObject createJavaObject({
               : null;
           return getCookie(url, key) ?? '';
         },
-        // 繁简转换：原版由 quick.transfer 的完整字表实现。这里没接字表时
-        // 原样返回 —— 书源拿它多用于标题/搜索词的字体归一，
-        // 退化成「不转换」比抛 ReferenceError 把整条规则打断要好。
+        // 繁简转换：对齐原版 quick.transfer 字表（内置数据 + 上游排除词）；
+        // 书源拿它做标题/搜索词的字体归一，视频源规则里也可用。
         't2s': (args) =>
-            chineseConvert?.call(_argStr(args), toSimplified: true) ??
-            _argStr(args),
+            convertChinese(_argStr(args), toSimplified: true),
         's2t': (args) =>
-            chineseConvert?.call(_argStr(args), toSimplified: false) ??
-            _argStr(args),
+            convertChinese(_argStr(args), toSimplified: false),
         'getElements': (args) {
           if (getElements == null) {
             throw JsException('java.getElements 需要规则层注入');

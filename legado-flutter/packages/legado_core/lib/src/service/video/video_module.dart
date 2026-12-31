@@ -6,7 +6,6 @@ import '../../kernel/module.dart';
 import '../../kernel/registry.dart';
 import '../../store/store.dart';
 import '../service_args.dart';
-import '../source/source_fetch_module.dart';
 import 'video_debug_service.dart';
 import 'video_fetch_service.dart';
 import 'video_login_service.dart';
@@ -69,11 +68,15 @@ class VideoModule extends CoreModule {
     // 仅用于本地假站自测 / 开发验流；生产路径默认严格公网 HTTPS。
     final allowLocal =
         Platform.environment['LEGADO_VIDEO_ALLOW_INSECURE']?.trim() == '1';
-    final sources = VideoSourceService(store.daos, allowLocal: allowLocal);
     // 与书源抓取共用同一个 NetClient（同一 CookieStore / UA 覆盖表 /
     // cookies.json）：内置浏览器登录回导的 cookie 视频源要能立刻带到。
-    // sourcefetch 未装配时（单测只装 video+store）退回自建客户端。
-    final sharedNet = SourceFetchModule.instance?.service.net;
+    // 由 StoreModule 显式持有并注入，不再依赖 sourcefetch 是否已装配。
+    final sharedNet = store.sharedNet;
+    final sources = VideoSourceService(
+      store.daos,
+      allowLocal: allowLocal,
+      net: sharedNet,
+    );
     final fetch = VideoFetchService(
       daos: store.daos,
       allowLocal: allowLocal,
@@ -137,6 +140,41 @@ class VideoModule extends CoreModule {
       params: const ['dataBase64 string'],
       doc: '导入 base64 的视频源 JSON 数组或对象',
     );
+    registry.method(
+      'Video.Source.ImportFromUrl',
+      (args) async => (await sources.importFromUrl(
+        asText(arg(args, 0)),
+        overwrite: asBool(arg(args, 1)),
+      ))
+          .toJson(),
+      params: const ['url string', 'overwrite bool'],
+      doc: '从 URL 拉取视频源文本并导入（与书源 Source.ImportFromURL 同口径）',
+    );
+    registry.method(
+      'Video.Source.ImportFiles',
+      (args) async => sources
+          .importManyBase64(
+            asTextList(arg(args, 0)),
+            overwrite: asBool(arg(args, 1)),
+            labels: asTextList(arg(args, 2)),
+          )
+          .toJson(),
+      params: const [
+        'dataBase64List string[]',
+        'overwrite bool',
+        'labels string[]',
+      ],
+      doc: '多文件导入（一次事务；labels 与数据同序）',
+    );
+    registry.method(
+      'Video.Source.GetVariable',
+      (args) async => sources.getVariable(asText(arg(args, 0))),
+      params: const ['url string'],
+    );
+    registry.method('Video.Source.SetVariable', (args) async {
+      sources.setVariable(asText(arg(args, 0)), asText(arg(args, 1)));
+      return null;
+    }, params: const ['url string', 'variable string']);
     registry.method(
       'Video.Source.Export',
       (args) async => sources.export(asText(arg(args, 0))),
@@ -389,6 +427,7 @@ class VideoModule extends CoreModule {
     final play = _play;
     _fetch = null;
     _play = null;
+    final sources = _sources;
     _sources = null;
     _login = null;
     _debug = null;
@@ -398,5 +437,6 @@ class VideoModule extends CoreModule {
       await fetch.saveCookies();
       fetch.close();
     }
+    sources?.close();
   }
 }

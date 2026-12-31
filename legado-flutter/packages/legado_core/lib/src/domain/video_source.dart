@@ -1,6 +1,26 @@
 import 'dart:convert';
 
 import 'row_utils.dart';
+import 'source_kind.dart';
+import 'source_login.dart';
+
+/// 视频源登录回执在 `source_login` 表里的键。
+///
+/// 加 `video:` 前缀：同一地址完全可能同时是书源与视频源（站点既给书又给课），
+/// 不带前缀会让两边的粘贴请求头互相覆盖。
+String videoLoginKey(String videoSourceUrl) =>
+    sourceLoginKey(SourceKind.video, videoSourceUrl);
+
+/// 视频源脚本变量键（`java.put/get` 与 WebView 回导 token 共用）。
+///
+/// 用 `v_video_<url>_` 而不是书源同款的 `v_<url>_`：同一 URL 同时是书源与
+/// 视频源时两边各有独立键空间，删源清理不会误删另一方的变量。
+String videoVarKey(String videoSourceUrl, String key) =>
+    'v_video_${videoSourceUrl}_$key';
+
+/// v1 的旧脚本变量键（未分 kind）；读取时作为回落，写入一律用 [videoVarKey]。
+String videoVarLegacyKey(String videoSourceUrl, String key) =>
+    'v_${videoSourceUrl}_$key';
 
 /// 视频源分组分隔符，与书源一致（`[,;，；]`）。
 final RegExp splitVideoGroupRegex = RegExp('[,;，；]');

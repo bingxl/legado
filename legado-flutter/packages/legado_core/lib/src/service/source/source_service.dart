@@ -83,22 +83,26 @@ class SubscriptionSyncResult {
 /// 搜索、发现、试读等需要规则引擎的链路在 `SourceFetchService` 里，
 /// 两者共享同一批 DAO，但职责分开，避免这个类变成第二个「胖 app」。
 class SourceService {
-  SourceService(this._daos)
+  SourceService(this._daos, {NetClient? net})
     : _io = SourceIoService(_daos),
       _groups = SourceGroupService(_daos),
-      _net = NetClient();
+      _net = net ?? NetClient(),
+      _ownsNet = net == null;
 
   final StoreDaos _daos;
   final SourceIoService _io;
   final SourceGroupService _groups;
   final NetClient _net;
+  final bool _ownsNet;
 
   BookSourceDao get _dao => _daos.bookSource;
 
   /// 发现分类的落盘缓存。书源编辑/删除时要跟着失效，否则「刷新」读到旧结果。
   late final ExploreKindCache _exploreCache = ExploreKindCache(_daos.cache);
 
-  void close() => _net.close();
+  void close() {
+    if (_ownsNet) _net.close();
+  }
 
   // ---- CRUD -----------------------------------------------------------
 
@@ -232,6 +236,7 @@ class SourceService {
   void _purge(BookSource source) {
     _dao.delete(source);
     _daos.cache.deleteSourceVariables(source.bookSourceUrl);
+    _daos.sourceLogin.deleteFor(SourceKind.book, source.bookSourceUrl);
     _exploreCache.clearAll(source.bookSourceUrl, [source.exploreUrl]);
   }
 
@@ -241,6 +246,12 @@ class SourceService {
 
   Future<SourceImportResult> importBase64(String data, bool overwrite) =>
       _io.importBase64(data, overwrite: overwrite);
+
+  Future<SourceImportResult> importText(
+    String text, {
+    bool overwrite = false,
+  }) =>
+      _io.importText(text, overwrite: overwrite);
 
   /// 多文件导入：`dataList` 与 `labels` 都是 base64 文本 / 文件名，顺序一致。
   Future<SourceImportResult> importManyBase64(
@@ -255,18 +266,8 @@ class SourceService {
       );
 
   Future<SourceImportResult> importFromURL(String rawURL, bool overwrite) async {
-    final url = rawURL.trim();
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      throw LegadoException(ErrorCode.invalid, '非法订阅地址: $rawURL');
-    }
-    final response = await _net.get(Uri.parse(url));
-    if (!response.isSuccess) {
-      throw LegadoException(
-        ErrorCode.netTimeout,
-        '拉取书源失败: HTTP ${response.statusCode}',
-      );
-    }
-    return _io.importText(response.text(), overwrite: overwrite);
+    final text = await fetchSourceTextFromUrl(_net, rawURL);
+    return _io.importText(text, overwrite: overwrite);
   }
 
   Future<String> export(List<int> ids) => _io.exportBase64(ids);
@@ -506,12 +507,19 @@ class SourceService {
 
   // ---- 订阅源 ---------------------------------------------------------
 
+  /// 书源订阅（`ruleSubs.type = 0`）。
+  ///
+  /// 与视频源订阅共用 `ruleSubs` 表，用 `type` 分 kind（0=书源，1=视频源）；
+  /// 统一管理面见 `SourceAdmin.ListSubscriptions(kind)`。
   List<Map<String, Object?>> listSubscriptions() => [
-        for (final sub in _daos.ruleSub.all) _subscriptionView(sub),
+        for (final sub in _daos.ruleSub.all)
+          if (sub.type == 0) _subscriptionView(sub),
       ];
 
   Map<String, Object?> getSubscription(int id) {
-    final sub = _daos.ruleSub.all.where((item) => item.id == id).firstOrNull;
+    final sub = _daos.ruleSub.all
+        .where((item) => item.id == id && item.type == 0)
+        .firstOrNull;
     if (sub == null) {
       throw LegadoException(ErrorCode.notFound, '订阅源不存在: $id');
     }
@@ -526,7 +534,9 @@ class SourceService {
     int order,
   ) {
     final existing = id > 0
-        ? _daos.ruleSub.all.where((item) => item.id == id).firstOrNull
+        ? _daos.ruleSub.all
+            .where((item) => item.id == id && item.type == 0)
+            .firstOrNull
         : null;
     if (id > 0 && existing == null) {
       throw LegadoException(ErrorCode.notFound, '订阅源不存在: $id');
@@ -549,19 +559,25 @@ class SourceService {
   }
 
   void deleteSubscription(int id) {
-    final sub = _daos.ruleSub.all.where((item) => item.id == id).firstOrNull;
+    final sub = _daos.ruleSub.all
+        .where((item) => item.id == id && item.type == 0)
+        .firstOrNull;
     if (sub != null) _daos.ruleSub.delete(sub);
   }
 
   void setSubscriptionEnabled(int id, bool enabled) {
-    final sub = _daos.ruleSub.all.where((item) => item.id == id).firstOrNull;
+    final sub = _daos.ruleSub.all
+        .where((item) => item.id == id && item.type == 0)
+        .firstOrNull;
     if (sub == null) return;
     sub.autoUpdate = enabled;
     _daos.ruleSub.update(sub);
   }
 
   Future<SourceImportResult> syncSubscription(int id) async {
-    final sub = _daos.ruleSub.all.where((item) => item.id == id).firstOrNull;
+    final sub = _daos.ruleSub.all
+        .where((item) => item.id == id && item.type == 0)
+        .firstOrNull;
     if (sub == null) {
       throw LegadoException(ErrorCode.notFound, '订阅源不存在: $id');
     }
@@ -574,7 +590,8 @@ class SourceService {
   /// 逐条串行同步（不并发），单条失败记进 error 后继续。
   Future<List<SubscriptionSyncResult>> syncAllSubscriptions() async {
     final out = <SubscriptionSyncResult>[];
-    for (final sub in _daos.ruleSub.all.where((item) => item.autoUpdate)) {
+    for (final sub in _daos.ruleSub.all
+        .where((item) => item.type == 0 && item.autoUpdate)) {
       try {
         final result = await syncSubscription(sub.id);
         out.add(SubscriptionSyncResult(

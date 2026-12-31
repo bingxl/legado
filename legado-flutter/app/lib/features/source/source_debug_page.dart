@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/bridge/legado_client.dart';
+import '../video/video_api.dart';
+import 'source_admin_api.dart';
 import 'source_api.dart';
 import 'source_debug_raw_page.dart';
 import 'source_utils.dart';
@@ -71,9 +73,20 @@ class _Outcome {
 /// 「静态校验」是另一件事（`Source.Validate`，不联网，只查字段与规则语法），
 /// 单独一个按钮，不要和调试结果混为一谈。
 class SourceDebugPage extends StatefulWidget {
-  const SourceDebugPage({super.key, this.initialSourceId});
+  const SourceDebugPage({
+    super.key,
+    this.initialSourceId,
+    this.kind = 'book',
+    this.initialSourceUrl,
+  });
 
   final int? initialSourceId;
+
+  /// `book`（默认，书源）或 `video`（视频源）。
+  final String kind;
+
+  /// 视频源初始选中的地址（书源用 [initialSourceId]）。
+  final String? initialSourceUrl;
 
   @override
   State<SourceDebugPage> createState() => _SourceDebugPageState();
@@ -115,13 +128,19 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
       _loadError = null;
     });
     try {
-      final list = await SourceApi.list();
+      final list = widget.kind == 'video'
+          ? _normalizeVideo(await VideoApi.listSources())
+          : await SourceApi.list();
       if (!mounted) return;
       setState(() {
         _sources = list;
         _loadingSources = false;
         final want = widget.initialSourceId;
-        if (want != null && list.any((s) => _idOf(s) == want)) {
+        final wantUrl = widget.initialSourceUrl ?? '';
+        if (widget.kind == 'video' && wantUrl.isNotEmpty) {
+          final match = list.where((s) => '${s['url']}' == wantUrl).firstOrNull;
+          if (match != null) _sourceId = _idOf(match);
+        } else if (want != null && list.any((s) => _idOf(s) == want)) {
           _sourceId = want;
         } else if (_sourceId == 0 && list.isNotEmpty) {
           _sourceId = _idOf(list.first);
@@ -144,6 +163,22 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
 
   static int _idOf(Map<String, dynamic> s) => (s['id'] as num?)?.toInt() ?? 0;
 
+  static List<Map<String, dynamic>> _normalizeVideo(
+    List<Map<String, dynamic>> list,
+  ) =>
+      [
+        for (var i = 0; i < list.length; i++)
+          {
+            ...list[i],
+            'id': i + 1,
+            'name': list[i]['videoSourceName'] ?? list[i]['videoSourceUrl'] ?? '',
+            'url': list[i]['videoSourceUrl'] ?? '',
+          },
+      ];
+
+  String get _currentUrl => '${_current?['url'] ?? ''}';
+  bool get _isVideo => widget.kind == 'video';
+
   Map<String, dynamic>? get _current {
     for (final s in _sources) {
       if (_idOf(s) == _sourceId) return s;
@@ -157,7 +192,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('书源调试'),
+        title: Text(_isVideo ? '视频源调试' : '书源调试'),
         actions: [
           IconButton(
             tooltip: '重跑上一次',
@@ -211,9 +246,9 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
               key: ValueKey<int>(_sourceId),
               initialValue: _sourceId == 0 ? null : _sourceId,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '书源',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _isVideo ? '视频源' : '书源',
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               items: [
@@ -235,10 +270,12 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
           TextField(
             controller: _keyword,
             enabled: !_running,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: '调试入口',
-              hintText: '关键词 / 书籍地址 / 分类::地址 / ++目录地址 / --正文地址',
-              border: OutlineInputBorder(),
+              hintText: _isVideo
+                  ? '关键词 / 作品地址 / play:… / explore:… / 分类::地址'
+                  : '关键词 / 书籍地址 / 分类::地址 / ++目录地址 / --正文地址',
+              border: const OutlineInputBorder(),
               isDense: true,
             ),
             onSubmitted: (_) => _runDebug(),
@@ -306,7 +343,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
       children: [
         Icon(Icons.bug_report_outlined, size: 40, color: scheme.outline),
         const SizedBox(height: 12),
-        const Center(child: Text('选一个书源，填调试入口后开始调试')),
+        Center(child: Text(_isVideo ? '选一个视频源，填调试入口后开始调试' : '选一个书源，填调试入口后开始调试')),
         const SizedBox(height: 16),
         Text(
           '入口形态决定从哪一步开始（对齐原版）：\n'
@@ -703,7 +740,9 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
       _issues = null;
     });
     try {
-      final json = await SourceApi.debugRun(_sourceId, key);
+      final json = _isVideo
+          ? await SourceAdminApi.debugRun('video', _currentUrl, key)
+          : await SourceApi.debugRun(_sourceId, key);
       if (!mounted) return;
       setState(() {
         _outcome = _parseOutcome(json);
@@ -735,7 +774,9 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
       _outcome = null;
     });
     try {
-      final issues = await SourceApi.validate([_sourceId]);
+      final issues = _isVideo
+          ? await _validateVideo()
+          : await SourceApi.validate([_sourceId]);
       if (!mounted) return;
       setState(() {
         _issues = issues;
@@ -754,6 +795,18 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
         _running = false;
       });
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _validateVideo() async {
+    final url = _currentUrl;
+    if (url.isEmpty) return const [];
+    final result = await VideoApi.validateSource(await VideoApi.getSource(url));
+    final errors = (result['errors'] as List?) ?? const [];
+    return [
+      if (result['ok'] != true)
+        for (final err in errors)
+          {'level': 'error', 'field': 'rules', 'message': '$err'},
+    ];
   }
 
   _Outcome _parseOutcome(Map<String, dynamic> json) {

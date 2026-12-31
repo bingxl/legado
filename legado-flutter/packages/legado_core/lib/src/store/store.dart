@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../kernel/module.dart';
+import '../net/net.dart';
 import '../kernel/registry.dart';
 import 'dao/dao.dart';
 import 'database.dart';
@@ -102,6 +103,14 @@ class StoreModule extends CoreModule {
 
   LegadoDatabase? _db;
   StoreDaos? _daos;
+  NetClient? _sharedNet;
+
+  /// 进程内共享网络层（同一 CookieStore / UA 覆盖表 / cookies.json）。
+  ///
+  /// 书源、视频源、导入拉取都必须拿这一个实例：谁各自 `NetClient()` 一份，
+  /// 就会出现「登录成功但抓取带不上 cookie」。由 StoreModule 显式持有并注入，
+  /// 不再靠 `SourceFetchModule.instance?.service.net` 这种隐含取法。
+  NetClient get sharedNet => _sharedNet ??= NetClient();
 
   @override
   String get name => 'store';
@@ -163,6 +172,8 @@ class StoreModule extends CoreModule {
 
   @override
   Future<void> close() async {
+    _sharedNet?.close();
+    _sharedNet = null;
     _db?.close();
     _db = null;
     _daos = null;

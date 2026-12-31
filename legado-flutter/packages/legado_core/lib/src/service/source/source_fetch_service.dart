@@ -25,6 +25,7 @@ import '../cache/image_decode.dart';
 import '../replacerule/replacement_processor.dart';
 import 'chapter_progress_match.dart';
 import 'explore_kind_cache.dart';
+import 'explore_kinds_parser.dart';
 import 'source_debug_capture.dart';
 import '../shelf/shelf_service.dart';
 
@@ -172,15 +173,18 @@ class SourceFetchService {
     required StoreDaos daos,
     required ShelfService shelf,
     String homeDir = '',
+    NetClient? net,
   })  : _daos = daos,
         _shelf = shelf,
         _homeDir = homeDir,
-        _net = NetClient(),
+        _net = net ?? NetClient(),
+        _ownsNet = net == null,
         _js = createJsEngine(onLog: _logJsMessage);
 
   final StoreDaos _daos;
   final ShelfService _shelf;
   final NetClient _net;
+  final bool _ownsNet;
   final JsEngine _js;
 
   /// 发现分类的落盘缓存（只存 JS 输出，对齐原版 ACache("explore")）。
@@ -363,7 +367,7 @@ class SourceFetchService {
   }
 
   void close() {
-    _net.close();
+    if (_ownsNet) _net.close();
     _js.dispose();
   }
 
@@ -487,72 +491,15 @@ class SourceFetchService {
   /// 抽出来是为了让「读缓存」与「现解析」走同一段逻辑：缓存里存的是 JS
   /// 输出的**原文**，格式与静态规则完全一致，两条路径不能有两套解析。
   List<ExploreKindView> _parseExploreKinds(String raw) {
-    if (raw.startsWith('[') || raw.startsWith('{')) {
-      Object? decoded;
-      try {
-        decoded = jsonDecode(_looseJson(raw));
-      } on FormatException {
-        decoded = null;
-      }
-      if (decoded is Map && decoded['sources'] is List) {
-        decoded = decoded['sources'];
-      }
-      if (decoded is List) {
-        final out = <ExploreKindView>[];
-        for (final item in decoded) {
-          if (item is! Map) continue;
-          final title = '${item['title'] ?? item['name'] ?? ''}'.trim();
-          final url = '${item['url'] ?? ''}'.trim();
-          // 原版不过滤空 url：`{"title":"排行榜","url":""}` 就是分组标题，
-          // 丢掉它等于把书源作者画好的分割线删了。只跳过整条都空的项。
-          if (title.isEmpty && url.isEmpty) continue;
-          out.add(ExploreKindView(
-            title: title.isEmpty ? '全部' : title,
-            url: url,
-            paged: item['paged'] == null ? true : _flag(item['paged']),
-            style: ExploreKindStyle.fromJson(item['style']),
-          ));
-        }
-        return out;
-      }
-    }
-    // 多行分类：原版按 `(&&|\n)+` 切分，每行按 `::` 切成 [标题, URL]。
-    //
-    // 真实书源的 exploreUrl 几乎都是这个格式，例如：
-    //   冒险::/data/sort,{"method":"POST","body":"s=1&p={{page}}"}
-    //   热血::/data/sort,{"method":"POST","body":"s=2&p={{page}}"}
-    // **没有 `::` 的整行是分组标题**（url 为空 → 不可点击），
-    // 与 JSON 写法里的 `"url": ""` 等价。
-    final segments = raw
-        .split(RegExp(r'(&&|\n)+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (segments.length > 1 || raw.contains('::')) {
-      final out = <ExploreKindView>[];
-      for (final seg in segments) {
-        final cfg = seg.split('::');
-        final title = cfg.first.trim();
-        final url = cfg.length > 1 ? cfg.sublist(1).join('::').trim() : '';
-        if (title.isEmpty && url.isEmpty) continue;
-        out.add(ExploreKindView(
-          title: title.isEmpty ? '全部' : title,
-          url: url,
-          paged: true,
-        ));
-      }
-      if (out.isNotEmpty) return out;
-    }
-
-    // `标题,URL` 或纯 URL；形如 `最新,https://...` 也接受中文逗号。
-    final parts = raw.split(RegExp(r'[,，]'));
-    if (parts.length >= 2 && parts.first.trim().isNotEmpty) {
-      final url = parts.sublist(1).join(',').trim();
-      if (url.isNotEmpty) {
-        return [ExploreKindView(title: parts.first.trim(), url: url)];
-      }
-    }
-    return [ExploreKindView(title: '全部', url: raw)];
+    return [
+      for (final entry in parseExploreKindsEntries(raw))
+        ExploreKindView(
+          title: entry.title,
+          url: entry.url,
+          paged: entry.paged,
+          style: ExploreKindStyle.fromJson(entry.style),
+        ),
+    ];
   }
 
   Future<List<SearchResultView>> explore(int sourceId, String url, int page) async {
@@ -2541,7 +2488,8 @@ class SourceFetchService {
         // header 不是合法 JSON 就当没有，不影响其余规则。
       }
     }
-    final pasted = _daos.sourceLogin.get(source.bookSourceUrl)?.header ?? '';
+    final pasted =
+        _daos.sourceLogin.getFor(SourceKind.book, source.bookSourceUrl)?.header ?? '';
     if (pasted.trim().isNotEmpty) {
       out.addAll(_parseHeaderText(pasted));
     }

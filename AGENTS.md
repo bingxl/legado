@@ -19,6 +19,9 @@
 >   **禁止 import flutter**；由 `test/no_flutter_import_test.dart` 强制检查。
 > - `legado-flutter/packages/legado_cli` —— CLI 宿主，可用 `dart run legado_cli:legado` 直接跑内核。
 > - `legado-flutter/app` —— Flutter 应用（Android / Windows）。
+> - `sources/` —— 私有 git submodule（`bingxl/legado-private-sources`），存放**全部具体书源/视频源 JSON 与站点笔记**
+>   （含 `sources/docs/书源笔记/`、`sources/docs/视频源笔记/`）；以后制作、编辑的源只在此 submodule 内进行，
+>   改完在 submodule 内提交，再回主仓库更新 gitlink。
 > - `docs/flutter-全量迁移规划.md` —— 迁移计划、里程碑与功能缺口（含换机构建 §八）。
 >
 > 本分支已移除的历史栈：`legado-go/`、`core/`、`hosts/`、`desktop/`（Go/Wails）、
@@ -184,10 +187,10 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   站点改动只改书源、不改代码。判断标准：一段逻辑若换个书源就不成立，它就不该出现在代码里。
 - **书源 `bookSourceComment` 与视频源 `videoSourceComment` 只写维护要点**：站点形态 + 接手必须知道的坑，
   ≤ 200 字符；**不写**排查过程、修复记录、实测流水账、字段教程、机器环境信息。详细研究笔记落
-  `docs/书源笔记/<源名>.md` 或 `docs/视频源笔记/<源名>.md`（临时探针在 `tmp/`），不要塞进 JSON。
+  `sources/docs/书源笔记/<源名>.md` 或 `sources/docs/视频源笔记/<源名>.md`（临时探针在 `tmp/`），不要塞进 JSON。
   规则与示例见 `legado-source-authoring` skill §0.1。
 - **视频源**：字段契约见 `docs/视频源字段表.md`，制作方法、流程与验收标准见 `docs/视频源制作指南.md`，
-  站点研究笔记见 `docs/视频源笔记/`；作业指导见 `legado-source-authoring` skill §8 与
+  站点研究笔记见 `sources/docs/视频源笔记/`；作业指导见 `legado-source-authoring` skill §8 与
   `references/video-sources.md`。视频源与书源共用规则引擎、CookieStore 与同一条铁律
   （站点知识只进源，不得写进内核/应用）。
 - **请求头只有一个合并点，三层 + 一条旁路**（HTTP 与图片同一套，改一处必查另一处）：

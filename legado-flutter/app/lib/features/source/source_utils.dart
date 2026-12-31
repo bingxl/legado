@@ -188,8 +188,10 @@ class SourceUtils {
   /// 导入结果压成一行提示：新增 x / 更新 y / 跳过 z / 失败 n。
   static String importSummary(Map<String, dynamic> result) {
     int n(String key) => (result[key] as num?)?.toInt() ?? 0;
+    // 书源 / 统一导入用 `imported`，视频源旧接口用 `added`；两者都接受。
+    final added = result.containsKey('imported') ? n('imported') : n('added');
     final parts = <String>[
-      '新增 ${n('imported')}',
+      '新增 $added',
       '更新 ${n('updated')}',
       '跳过 ${n('skipped')}',
     ];

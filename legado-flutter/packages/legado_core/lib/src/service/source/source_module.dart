@@ -6,6 +6,7 @@ import 'source_service.dart';
 
 /// 书源域的本地管理部分（搜索/发现/试读在 SourceFetchModule）。
 class SourceModule extends CoreModule {
+  static SourceModule? instance;
   SourceService? _service;
 
   @override
@@ -24,8 +25,9 @@ class SourceModule extends CoreModule {
   void register(Registry registry, LegadoContext ctx) {
     final store = StoreModule.instance;
     if (store == null) throw StateError('source 依赖 store');
-    final service = SourceService(store.daos);
+    final service = SourceService(store.daos, net: store.sharedNet);
     _service = service;
+    instance = this;
 
     // ---- 查询与增删改 ----
     registry.method(

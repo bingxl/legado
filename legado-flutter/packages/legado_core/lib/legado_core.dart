@@ -48,6 +48,9 @@ export 'src/util/image_url.dart'
 // 正文 `<img>` 扫描：书源可写 `src="URL,{"headers":{…}}"`（原版 imgPattern
 // 语义），App 的正文压平与内核抓取必须用同一套取 src 逻辑。
 export 'src/util/html_img.dart' show ImgTagHit, rewriteImgTags, scanImgTags;
+// 繁简互转：书源/视频源脚本的 `java.t2s` / `java.s2t` 与通用文本转换
+// 共用同一份内置字表（quick-transfer 数据；首次使用惰性解压）。
+export 'src/text/chinese_converter.dart' show ChineseConverter, t2s, s2t;
 // MCP 宿主桥：朗读引擎在 App 侧，内核定义契约、宿主注册实现。
 export 'src/mcp/mcp_host.dart' show McpHostRegistry, McpReadAloudBridge;
 export 'src/mcp/mcp_server.dart' show McpServerStatus;
