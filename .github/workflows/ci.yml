@@ -38,12 +38,10 @@ jobs:
         working-directory: legado-flutter
         run: dart pub get
 
-      # dart test 本身不执行 hooks，干净检出下没有 .dart_tool/native_assets.yaml，
-      # FFI 会退到进程符号查找并因找不到 sqlite3_initialize 大面积失败。
-      # dart run 目标为 CLI 包时会构建宿主 native assets（QuickJS + sqlite3）并生成该清单。
-      - name: 构建宿主 native assets 并冒烟 CLI
-        working-directory: legado-flutter
-        run: dart run legado_cli:legado info
+      # sqlite3 的 system source 在 Linux 上 dlopen('libsqlite3.so')，
+      # 该符号链接由 libsqlite3-dev 提供（runner 默认只有 .so.0）。
+      - name: 安装 Linux sqlite3 开发库
+        run: sudo apt-get update -qq && sudo apt-get install -y libsqlite3-dev
 
       # dart test 下 @DefaultAsset/@Native 的 CodeAsset 解析失败时会退回
       # DynamicLibrary.open；Linux 上预编译一份到稳定路径供 JSR_QUICKJS_LIB 加载。
@@ -61,6 +59,13 @@ jobs:
             native/quickjs/cutils.c \
             native/quickjs/libbf.c \
             -lm -lpthread -ldl
+
+      # dart test 本身不执行 hooks，干净检出下没有 .dart_tool/native_assets.yaml，
+      # FFI 会退到进程符号查找并因找不到 sqlite3_initialize 大面积失败。
+      # dart run 目标为 CLI 包时会构建宿主 native assets（QuickJS + sqlite3）并生成该清单。
+      - name: 构建宿主 native assets 并冒烟 CLI
+        working-directory: legado-flutter
+        run: dart run legado_cli:legado info
 
       # 项目基线是「零 error」；存量 info/warning 不阻塞门禁。
       - name: 内核静态检查
