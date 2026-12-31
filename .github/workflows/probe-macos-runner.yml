@@ -1,0 +1,21 @@
+name: Probe macOS Runner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15, macos-14, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Show runner info
+        run: |
+          uname -a
+          sw_vers
+          uname -m
