@@ -88,7 +88,7 @@ test -d ../legado-master || git worktree add ../legado-master master            
 | Android SDK | NDK 29.0.14206865、CMake 3.22.1 | 仅 Android 构建需要 |
 | Windows 构建 | WebView2 Runtime、`nuget` 在 PATH | 仅 Windows 桌面构建需要 |
 | Linux 构建 | clang、cmake、ninja、pkg-config、libgtk-3-dev、liblzma-dev | 仅 Linux 桌面构建需要 |
-| macOS 构建 | Xcode、CocoaPods | 仅 macOS 桌面构建需要 |
+| macOS 构建 | Xcode（插件走 Swift Package Manager，无需 CocoaPods） | 仅 macOS 桌面构建需要 |
 
 Windows 上的 Gradle daemon JVM 由 `app/android/gradle/gradle-daemon-jvm.properties` 固定为 25，
 换机器只需装任一 JDK 25。Windows 桌面构建依赖 NuGet 拉 WebView2/WIL/CppWinRT，

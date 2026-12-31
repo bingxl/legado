@@ -420,15 +420,8 @@ jobs:
           channel: stable
           cache: true
 
-      # flutter_tts / flutter_inappwebview_macos / file_picker_darwin / path_provider_foundation
-      # 仍通过 CocoaPods 集成，ruby 的 cocoapods 必须可用（runner 预装，缺失时补装）。
-      - name: Ensure CocoaPods
-        run: |
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-          pod --version
-
+      # 所有 macOS 插件（file_picker_darwin / flutter_tts / path_provider_foundation）都已支持
+      # Swift Package Manager，构建全程走 SPM，不依赖 CocoaPods 与 cdn.cocoapods.org。
       - name: Enable macOS desktop
         run: flutter config --enable-macos-desktop
 
