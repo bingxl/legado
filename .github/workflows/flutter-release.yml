@@ -143,7 +143,9 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          # app/android/gradle/gradle-daemon-jvm.properties 钉了 toolchainVendor=ORACLE，
+          # CI 必须提供同 vendor 的 JDK 25，否则 Gradle 会找不到工具链并尝试下载（Linux 无下载源）。
+          distribution: oracle
           java-version: '25'
 
       # 不要用 android-actions/setup-android@v3：它内部会执行 `sdkmanager tools`，
@@ -287,6 +289,7 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $bundle 'lib\quickjs_bridge.dll'))) {
             throw "Missing quickjs_bridge.dll in CLI bundle"
           }
+          Get-ChildItem -LiteralPath (Join-Path $bundle 'lib') | Select-Object Name, Length
           & $exe info
           if ($LASTEXITCODE -ne 0) { throw "CLI smoke test failed ($LASTEXITCODE)" }
           $zip = Join-Path (Resolve-Path dist) "legado-cli-$($env:VERSION)-windows-x64.zip"
@@ -363,7 +366,8 @@ jobs:
 
           cli_dir="$GITHUB_WORKSPACE/tmp/cli/bundle"
           ls -l "$cli_dir/bin" "$cli_dir/lib"
-          test -f "$cli_dir/lib/quickjs_bridge.so" || { echo "Missing quickjs_bridge.so"; exit 1; }
+          # Linux 平台的 native asset 会带 lib 前缀（libquickjs_bridge.so / libsqlite3.so）
+          ls "$cli_dir/lib" | grep -q 'quickjs_bridge\.so$' || { echo "Missing quickjs_bridge.so"; exit 1; }
           test -f "$cli_dir/lib/libsqlite3.so" || { echo "Missing bundled libsqlite3.so"; exit 1; }
           "$cli_dir/bin/legado" info
           tar -czf "dist/legado-cli-${VERSION}-linux-x64.tar.gz" -C "$cli_dir" bin lib
@@ -446,7 +450,7 @@ jobs:
 
           cli_dir="$GITHUB_WORKSPACE/tmp/cli/bundle"
           ls -l "$cli_dir/bin" "$cli_dir/lib"
-          test -f "$cli_dir/lib/quickjs_bridge.dylib" || { echo "Missing quickjs_bridge.dylib"; exit 1; }
+          ls "$cli_dir/lib" | grep -q 'quickjs_bridge\.dylib$' || { echo "Missing quickjs_bridge.dylib"; exit 1; }
           "$cli_dir/bin/legado" info
           cli_zip="$(pwd)/dist/legado-cli-${VERSION}-macos-${ARCH}.zip"
           (cd "$cli_dir" && zip -r -y "$cli_zip" bin lib)

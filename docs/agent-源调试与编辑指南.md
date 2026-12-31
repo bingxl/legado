@@ -305,7 +305,7 @@ legado call <Domain.Verb> '[args...]'
 - `legado-flutter-<version>-windows-x64.zip`、`legado-flutter-<version>-linux-x64.tar.gz`、`legado-flutter-<version>-macos-<arch>.zip`：桌面软件包。
 - `legado-cli-<version>-windows-x64.zip`、`legado-cli-<version>-linux-x64.tar.gz`、`legado-cli-<version>-macos-<arch>.zip`：CLI 产物（与 legado 软件共用同一内核，agent 调试用这份）。
 
-CLI 解压后目录为 `bin/legado`（Windows 为 `legado.exe`）与 `lib/`（`quickjs_bridge.dll/.so/.dylib`，Linux 另含 `libsqlite3.so`），两者必须保持相对位置。Windows 依赖系统 `winsqlite3.dll`（Win10/11 自带）；macOS 依赖系统 `libsqlite3.dylib`；Linux 发布包已自带 SQLite 与 QuickJS，无需安装 `libsqlite3-dev`。接外网调试时如系统配置了 HTTP 代理，CLI 走 `ProxyRegistry` 的 `system` 模式自动读取。
+CLI 解压后目录为 `bin/legado`（Windows 为 `legado.exe`）与 `lib/`（Windows 为 `quickjs_bridge.dll`，Linux / macOS 为 `libquickjs_bridge.so` / `libquickjs_bridge.dylib`；Linux 另含 `libsqlite3.so`），两者必须保持相对位置。Windows 依赖系统 `winsqlite3.dll`（Win10/11 自带）；macOS 依赖系统 `libsqlite3.dylib`；Linux 发布包已自带 SQLite 与 QuickJS，无需安装 `libsqlite3-dev`。接外网调试时如系统配置了 HTTP 代理，CLI 走 `ProxyRegistry` 的 `system` 模式自动读取。
 
 **从源码本地重建**（需含完整源码的 `legado-flutter/` workspace 与 Dart/Flutter SDK）：
 
