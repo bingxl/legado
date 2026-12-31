@@ -168,6 +168,9 @@ dart build cli -t bin/legado.dart -o <输出目录>            # 产物在 <输�
 
 版本号取自 tag（`vX.Y.Z` 或 `vX.Y.Z+build`），会写回 `app/pubspec.yaml` 的 version。
 
+发布新版本的版本号操作流程（查当前 `pubspec.yaml` 版本 → 核对本次变更 → 按语义化版本生成新版本号 →
+更新 `pubspec.yaml` 并提交 → 打 tag 并推送）见根 `AGENTS.md` 的「版本发布约束」一节。
+
 ### 4.6 开发约定
 
 - 新功能只落在 `legado_core` / `legado-flutter/app`；内核与 UI 之间走统一 RPC 入口。

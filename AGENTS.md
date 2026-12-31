@@ -239,9 +239,35 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
 - 书源字段语义见 `legado-flutter/docs/书源字段表.md`（含图片解密附录）；视频源字段语义与错误码见
   `docs/视频源字段表.md`，制作标准见 `docs/视频源制作指南.md`；文档总目录见 `docs/README.md`。
 
+## 版本发布约束
+
+发布新版本**必须按以下顺序执行，禁止跳步**（尤其是禁止只打 tag、不更新 `pubspec.yaml`）：
+
+1. **先检查 `legado-flutter/app/pubspec.yaml` 的 `version`**：格式 `X.Y.Z+build`，这是 Android
+   versionName/versionCode 与桌面版版本宏的唯一来源；同时对照现有 tag 与上次 Release
+   （`git tag --sort=-creatordate`、`gh release list -R bingxl/legado`）确认上一发布点。
+2. **核对本次发布内容**：`git log --oneline <上一发布 tag>..HEAD`（必要时看 `git diff --stat`），
+   明确本次包含的新功能、缺陷修复、构建/CI/文档变更。
+3. **按语义化版本生成新版本号**（用户显式指定的版本号优先）：
+   - 破坏性 / 不兼容变更：1.0.0 之前按 0.X 提升 MINOR（`0.A.B` → `0.(A+1).0`）；
+   - 向下兼容的新功能：提升 MINOR；
+   - 仅缺陷修复、文档、CI、构建等：提升 PATCH。
+4. **更新 `legado-flutter/app/pubspec.yaml` 的 `version` 为 `X.Y.Z+build`**，`build` 必须与发布工作流的
+   versionCode 规则一致：tag `vX.Y.Z` 时 `build = X*10000 + Y*100 + Z`；tag 形如 `vX.Y.Z+N` 时
+   `build = N`。改完**必须提交到 `master`**（工作流构建前会用 tag 再次改写 pubspec version，
+   仓库内 pubspec 与 tag 不一致会造成源码与发布产物版本漂移）。
+5. **打 tag 并推送**：tag 名 `vX.Y.Z`（与 pubspec 的 `X.Y.Z` 一致），且指向包含该版本号提交的
+   `master` 历史；先 `git push origin master`，再 `git push origin refs/tags/vX.Y.Z`。
+   **禁止在非 `master` 历史打发布 tag**（`verify` 会跳过发布）。
+6. **确认发布完成**：`gh run list -R bingxl/legado --workflow "Flutter Release"` 等运行成功，
+   核对 Release 资产齐全：4 个 APK + Windows/Linux 应用包（`legado-flutter-<version>-*-x64.zip|tar.gz`）
+   + Windows/Linux CLI 包（`legado-cli-<version>-*-x64.zip|tar.gz`）。发布前如改动过代码，先按
+   `legado-build-verify` 跑基线（core 全绿 + app 全绿 + 两侧 analyze 零 error）。
+
 ## Important Notes
 
 - Flutter workspace 只有一个 lockfile（`legado-flutter/pubspec.lock`），内核/CLI/应用共用，不要单独为某个包生成 lock。
 - 平台相关的 sqlite3 来源配置写在根 `pubspec.yaml` 的 `hooks.user_defines.sqlite3`，改前先读 `docs/flutter-全量迁移规划.md` §八。
 - `.github/workflows/flutter-release.yml` 是 `master` 唯一的发布工作流（在 `master` 的 tag 触发，
   构建 Android APK 与 Windows / Linux 应用便携包及 CLI 产物）；其余原版 CI（Kotlin/Gradle/Cronet/Web）已随原软件移出。
+  发布版本号操作见上文「版本发布约束」。
