@@ -384,7 +384,11 @@ jobs:
   build-macos:
     needs: verify
     if: needs.verify.outputs.proceed == 'true'
-    runs-on: macos-latest
+    # 用 Intel runner（产物 macos-x64）：macOS arm64（macos-latest / macos-15）托管 runner
+    # 容量紧张，排队经常超过 15 分钟被 GitHub 取消（"was not acquired by Runner of type
+    # hosted" / capacity constraints）。macos-15-intel 调度稳定；x64 包在 Apple Silicon 上
+    # 可通过 Rosetta 运行。若之后需要原生 arm64 产物，可另加矩阵项并放宽队列等待。
+    runs-on: macos-15-intel
     env:
       VERSION: ${{ needs.verify.outputs.version_name }}
     steps:
