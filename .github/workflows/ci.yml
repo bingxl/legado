@@ -19,6 +19,9 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.50.4'
+  # dart test 的 kernel 在临时目录，@Native 的 CodeAsset 解析不到时
+  # quickjs_ffi 会优先读此环境变量加载手工预编译的 .so。
+  JSR_QUICKJS_LIB: ${{ github.workspace }}/legado-flutter/third_party/quickjs_runtime/native/quickjs/libquickjs_bridge.so
 
 jobs:
   verify:
@@ -41,6 +44,23 @@ jobs:
       - name: 构建宿主 native assets 并冒烟 CLI
         working-directory: legado-flutter
         run: dart run legado_cli:legado info
+
+      # dart test 下 @DefaultAsset/@Native 的 CodeAsset 解析失败时会退回
+      # DynamicLibrary.open；Linux 上预编译一份到稳定路径供 JSR_QUICKJS_LIB 加载。
+      - name: 预编译 Linux QuickJS 桥接库
+        working-directory: legado-flutter/third_party/quickjs_runtime
+        run: |
+          gcc -O2 -shared -fPIC -D_GNU_SOURCE \
+            -DCONFIG_VERSION='"2024-01-13"' \
+            -Inative/quickjs \
+            -o native/quickjs/libquickjs_bridge.so \
+            native/quickjs_bridge.c \
+            native/quickjs/quickjs.c \
+            native/quickjs/libregexp.c \
+            native/quickjs/libunicode.c \
+            native/quickjs/cutils.c \
+            native/quickjs/libbf.c \
+            -lm -lpthread -ldl
 
       # 项目基线是「零 error」；存量 info/warning 不阻塞门禁。
       - name: 内核静态检查
