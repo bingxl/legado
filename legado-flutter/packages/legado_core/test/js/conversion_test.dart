@@ -20,14 +20,6 @@ void main() {
       expect(await run('null + 1'), 1);
     });
 
-    test('undefined 在值模型中等价于 null', () async {
-      // 解释器把 undefined 当成 null（缺失字段与空字段一样处理）；
-      // 真 JS 里 undefined != null，undefined + 1 是 NaN。
-      expect(await run('undefined == null'), true);
-      expect(await run('undefined + 1'), 1);
-      expect(await run('String(undefined)'), 'null');
-    }, skip: dartOnly);
-
     test('[] + {}', () async {
       expect(await run('[] + {}'), '[object Object]');
     });

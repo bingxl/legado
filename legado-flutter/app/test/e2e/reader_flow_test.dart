@@ -62,7 +62,7 @@ void main() {
       final p = (preview as Map).cast<String, dynamic>();
       final bookId = (p['bookId'] ?? p['id']) as num;
       // ignore: avoid_print
-      print('  试读 bookId=$bookId  来源=${hit!['name']}');
+      print('  试读 bookId=$bookId  来源=${hit['name']}');
 
       final chapters = await LegadoClient.instance
           .callList('Reader.GetChapters', [bookId.toInt()]);
@@ -78,7 +78,7 @@ void main() {
 
       // 目录规则里用了 `java.ajax` 取全量章节的书源，
       // 目录数必须远大于目录页上直接列出的 20 条。
-      final name = hit!['name'].toString();
+      final name = hit['name'].toString();
       if (name.contains('漫画客')) {
         expect(chapters.length, greaterThan(100),
             reason: '漫画客目录应取到全量章节（POST /morechapter），'
@@ -111,7 +111,8 @@ void main() {
           .toInt();
       final preview = await LegadoClient.instance
           .call('Source.PreviewBook', [sourceId, target!['bookUrl'].toString()]);
-      final bookId = ((preview as Map)['bookId'] ?? (preview as Map)['id']) as num;
+      final previewMap = (preview as Map).cast<String, dynamic>();
+      final bookId = (previewMap['bookId'] ?? previewMap['id']) as num;
 
       // 用 UI 层的 ReaderController 走一遍，验证「桌面端真能打开这本书」。
       final controller = ReaderController(

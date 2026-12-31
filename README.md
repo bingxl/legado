@@ -84,7 +84,7 @@ test -d ../legado-master || git worktree add ../legado-master master            
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
 | JDK | 25 | Gradle daemon 与 Android 构建任务 |
-| Dart / Flutter | SDK ^3.10.0 / Flutter 3.38.3 | `app/pubspec.yaml` 钉住 |
+| Dart / Flutter | SDK ^3.10.0；当前工具链 Flutter 3.50.4 / Dart 3.14.4 | 版本以 `AGENTS.md` 与 `legado-flutter/docs/ai-dev-环境配置.md` 为准 |
 | Android SDK | NDK 29.0.14206865、CMake 3.22.1 | 仅 Android 构建需要 |
 | Windows 构建 | WebView2 Runtime、`nuget` 在 PATH | 仅 Windows 桌面构建需要 |
 

@@ -19,7 +19,7 @@ class VideoPlayService {
     this.allowLocal = false,
     MediaUpstream? upstream,
     MediaCache? cache,
-  })  : _upstream = upstream ?? MediaUpstream(allowLocal: allowLocal),
+  })  : _upstream = upstream ?? MediaUpstream(allowLocal: allowLocal, net: fetch.net),
         _cache = cache ?? MediaCache(homeDir),
         _server = MediaServer(allowLocal: allowLocal);
 

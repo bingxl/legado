@@ -99,11 +99,6 @@ class _MePageState extends State<MePage> {
                 label: '书源管理',
                 route: RouteNames.sourceList,
               ),
-              _entry(
-                icon: Icons.auto_fix_high_outlined,
-                label: '替换净化',
-                route: RouteNames.replaceRule,
-              ),
               _entry(icon: Icons.rss_feed, label: '订阅源', route: RouteNames.rss),
             ]),
             _section('我的数据', [
@@ -122,11 +117,6 @@ class _MePageState extends State<MePage> {
                 label: '缓存管理',
                 route: RouteNames.cache,
               ),
-              _entry(
-                icon: Icons.folder_outlined,
-                label: '文件管理',
-                route: RouteNames.fileManage,
-              ),
             ]),
             _section('设置', [
               _entry(
@@ -135,21 +125,9 @@ class _MePageState extends State<MePage> {
                 route: RouteNames.settings,
               ),
               _entry(
-                icon: Icons.translate,
-                label: '词典',
-                route: RouteNames.dictSettings,
-              ),
-              _entry(
                 icon: Icons.cloud_upload_outlined,
                 label: 'WebDAV 备份',
                 route: RouteNames.webdav,
-              ),
-            ]),
-            _section('其他', [
-              _entry(
-                icon: Icons.info_outline,
-                label: '关于',
-                route: RouteNames.about,
               ),
             ]),
           ],

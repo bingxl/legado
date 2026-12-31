@@ -69,7 +69,7 @@ void main() {
 
     test('视频源/书源共用的规则上下文可见 java.t2s', () async {
       final context = SimpleRuleContext(
-        js: newDartEngine(),
+        js: newEngine(),
         baseUrl: 'https://example.com',
         javaHost: createJavaObject(),
       );

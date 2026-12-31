@@ -1,0 +1,53 @@
+name: CI
+
+# PR 与 push 到 flutter 分支的回归门禁：与 README / 发布工作流共用同一 Flutter 版本。
+on:
+  push:
+    branches:
+      - flutter
+  pull_request:
+    branches:
+      - flutter
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.4'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 取 workspace 依赖（含 QuickJS native hooks）
+        working-directory: legado-flutter
+        run: dart pub get
+
+      # 项目基线是「零 error」；存量 info/warning 不阻塞门禁。
+      - name: 内核静态检查
+        working-directory: legado-flutter
+        run: dart analyze --no-fatal-warnings packages/legado_core
+
+      - name: 内核全量测试（含 no_flutter_import_test）
+        working-directory: legado-flutter
+        run: dart test -j 1 packages/legado_core
+
+      - name: 应用静态检查
+        working-directory: legado-flutter/app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: 应用测试
+        working-directory: legado-flutter/app
+        run: flutter test

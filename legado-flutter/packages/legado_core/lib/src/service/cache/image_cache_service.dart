@@ -45,12 +45,14 @@ class ImageCacheService {
     ImageDecodeProbe? hasDecodeRule,
   })  : _homeDir = homeDir,
         _net = net ?? NetClient(),
+        _ownsNet = net == null,
         _downloader = downloader,
         _decodeImage = decodeImage,
         _hasDecodeRule = hasDecodeRule;
 
   final String _homeDir;
   final NetClient _net;
+  final bool _ownsNet;
   Downloader? _downloader;
 
   /// 书源图片解密（`imageDecode`）；为 null 时整条解密路径不存在。
@@ -257,7 +259,7 @@ class ImageCacheService {
 
   void close() {
     _downloader?.close();
-    _net.close();
+    if (_ownsNet) _net.close();
   }
 
   /// 缓存键：FNV-1a 64 位，输出 16 位十六进制（与原版 md5Encode16 位数一致）。

@@ -70,20 +70,7 @@ Future<void> main() async {
 
   String? bootError;
   try {
-    await LegadoClient.connect();
-    // MCP 朗读工具需要驱动 App 的 TtsPlayer 与阅读页控制器：按内核契约注册宿主实现。
-    McpHostRegistry.instance.registerReadAloud(AppReadAloudBridge());
-    // 反爬人机验证要靠 App 的内置浏览器：注册一次，之后所有网络请求
-    // （书源 / RSS / 登录）撞上 Cloudflare 都会自动拉起验证页。
-    VerificationHost.install(appNavigatorKey);
-    // 后台 WebView：webView:true 规则与已验证域名的后续请求走同一浏览器网络栈。
-    HeadlessBrowserHost.install();
-    // 配置在启动时就拉一次：阅读器打开时要同步拿到字号/背景，
-    // 等到点进阅读页再去请求，第一页必然先按默认值排版再跳一次，会闪。
-    // 失败不影响启动——各页面用默认值，设置页自己会重试。
-    try {
-      await SettingsStore.instance.load();
-    } catch (_) {}
+    await bootstrapApp();
   } on LegadoError catch (e) {
     bootError = '${e.code}: ${e.message}';
   } catch (e) {
@@ -96,40 +83,30 @@ Future<void> main() async {
   runApp(AppBackHandler(child: LegadoApp(bootError: bootError)));
 }
 
+/// 冷启动与失败页「重试初始化」共用的唯一初始化序列。
+///
+/// 幂等：内核 connect 与三个宿主注册都是覆盖式写入，重复执行不会抛
+/// 「重复注册」。失败页重试时必须走完整序列，否则人机验证、后台 WebView、
+/// MCP 朗读桥接与默认设置会永久缺失。
+Future<void> bootstrapApp() async {
+  await LegadoClient.connect();
+  // MCP 朗读工具需要驱动 App 的 TtsPlayer 与阅读页控制器：按内核契约注册宿主实现。
+  McpHostRegistry.instance.registerReadAloud(AppReadAloudBridge());
+  // 反爬人机验证要靠 App 的内置浏览器：注册一次，之后所有网络请求
+  // （书源 / RSS / 登录）撞上 Cloudflare 都会自动拉起验证页。
+  VerificationHost.install(appNavigatorKey);
+  // 后台 WebView：webView:true 规则与已验证域名的后续请求走同一浏览器网络栈。
+  HeadlessBrowserHost.install();
+  // 配置在启动时就拉一次：阅读器打开时要同步拿到字号/背景，
+  // 等到点进阅读页再去请求，第一页必然先按默认值排版再跳一次，会闪。
+  // 失败不影响启动——各页面用默认值，设置页自己会重试。
+  try {
+    await SettingsStore.instance.load();
+  } catch (_) {}
+}
+
 class LegadoApp extends StatelessWidget {
   const LegadoApp({super.key, this.bootError});
-
-  /// 已接线的路由（其余走占位页）。
-  static const _implemented = <String>{
-    RouteNames.me,
-    RouteNames.explore,
-    RouteNames.exploreDetail,
-    RouteNames.search,
-    RouteNames.shelfManage,
-    RouteNames.bookDetail,
-    RouteNames.reader,
-    RouteNames.sourceList,
-    RouteNames.sourceEdit,
-    RouteNames.sourceDebug,
-    RouteNames.sourceLogin,
-    RouteNames.rss,
-    RouteNames.rssFavorite,
-    RouteNames.rssSourceEdit,
-    RouteNames.rssRead,
-    RouteNames.settings,
-    RouteNames.readerSettings,
-    RouteNames.themeSettings,
-    RouteNames.cache,
-    RouteNames.bookmark,
-    RouteNames.readRecord,
-    RouteNames.webdav,
-    RouteNames.videoExplore,
-    RouteNames.videoSearch,
-    RouteNames.videoDetail,
-    RouteNames.videoPlayer,
-    RouteNames.videoHistory,
-    RouteNames.videoSourceList,
-  };
 
   /// 内核初始化失败时的提示。为空表示初始化成功。
   final String? bootError;
@@ -148,7 +125,7 @@ class LegadoApp extends StatelessWidget {
           ? const HomeShell()
           : _BootErrorPage(message: bootError!),
       routes: {
-        // 已实现的页面显式接在这里；其余仍走占位页，保证任一入口可达。
+        // 全部已实现页面在此接线；未实现的入口不对外暴露。
         RouteNames.me: (_) => const MePage(),
         RouteNames.explore: (_) => const ExplorePage(),
         RouteNames.exploreDetail: (ctx) => ExploreShowPage.fromRouteArguments(
@@ -234,18 +211,50 @@ class LegadoApp extends StatelessWidget {
         ),
         RouteNames.videoHistory: (_) => const VideoHistoryPage(),
         RouteNames.videoSourceList: (_) => const VideoSourcePage(),
-        for (final name in routeTitles.keys)
-          if (name != RouteNames.shelf && !_implemented.contains(name))
-            name: (ctx) => buildPlaceholderRoute(ctx, name),
       },
     );
   }
 }
 
-class _BootErrorPage extends StatelessWidget {
+class _BootErrorPage extends StatefulWidget {
   const _BootErrorPage({required this.message});
 
   final String message;
+
+  @override
+  State<_BootErrorPage> createState() => _BootErrorPageState();
+}
+
+class _BootErrorPageState extends State<_BootErrorPage> {
+  bool _retrying = false;
+  String? _retryError;
+
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() {
+      _retrying = true;
+      _retryError = null;
+    });
+    String? error;
+    try {
+      await bootstrapApp();
+    } on LegadoError catch (e) {
+      error = '${e.code}: ${e.message}';
+    } catch (e) {
+      error = '$e';
+    }
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const HomeShell()),
+      );
+      return;
+    }
+    setState(() {
+      _retrying = false;
+      _retryError = error;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -264,7 +273,14 @@ class _BootErrorPage extends StatelessWidget {
                 const SizedBox(height: 16),
                 Text('内核初始化失败', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
-                Text(message, style: TextStyle(color: scheme.onSurfaceVariant)),
+                Text(widget.message, style: TextStyle(color: scheme.onSurfaceVariant)),
+                if (_retryError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '重试仍失败：$_retryError',
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 // 内核与 UI 在同一进程里，不存在「先启动服务再开界面」这回事。
                 // 走到这里只会是数据目录/数据库层面的故障，提示也要对准它。
@@ -281,17 +297,14 @@ class _BootErrorPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 FilledButton(
-                  onPressed: () async {
-                    try {
-                      await LegadoClient.connect();
-                      if (context.mounted) {
-                        Navigator.of(context).pushReplacement(
-                          MaterialPageRoute(builder: (_) => const HomeShell()),
-                        );
-                      }
-                    } catch (_) {}
-                  },
-                  child: const Text('重试初始化'),
+                  onPressed: _retrying ? null : _retry,
+                  child: _retrying
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('重试初始化'),
                 ),
               ],
             ),

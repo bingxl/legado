@@ -1,9 +1,7 @@
 /// 书源脚本执行器接口。
 ///
-/// 为什么先只定义接口、不急着定实现：书源里的 `<js>` / `@js:` 是这套系统里
-/// 最大的不确定项。默认实现是纯 Dart 子集解释器（零 native、CLI 与 App 同一份语义），
-/// 但如果真实书源的覆盖率不够，需要换成 FFI 嵌 QuickJS ——
-/// 那时只替换本接口的实现类，规则层、服务层、UI 都不用动。
+/// 唯一实现是 [QuickJsEngine]（真 JS 语义，App 与 CLI 同一份实现）。
+/// 保留接口是为了规则层、服务层、宿主回调与具体引擎解耦，也便于单测注入。
 abstract interface class JsEngine {
   /// 执行一段脚本，返回结果（Dart 值：null/bool/num/String/List/Map）。
   ///
@@ -18,8 +16,8 @@ abstract interface class JsEngine {
 
 /// 引擎根本跑不起来（native 库没编出来、平台不支持等）。
 ///
-/// 注意它和 [JsException] 的区别：这个是「换引擎」，后者是「脚本写错了」。
-/// 上层（[createJsEngine]）只在收到本异常时才回落到纯 Dart 解释器。
+/// 注意它和 [JsException] 的区别：这个是「引擎不可用」，后者是「脚本写错了」。
+/// 不再有替代引擎可回落，上层应把本异常作为环境故障显式暴露。
 class JsEngineUnavailable implements Exception {
   JsEngineUnavailable(this.message, [this.cause]);
 

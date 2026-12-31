@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../kernel/errors.dart';
+import '../../net/net.dart';
 import '../../store/store.dart';
 import '../library/library_service.dart';
 import 'webdav_client.dart';
@@ -37,12 +38,15 @@ class WebDAVService {
     required StoreDaos daos,
     required LibraryService library,
     required String homeDir,
+    NetClient? net,
   })  : _daos = daos,
         _library = library,
-        _homeDir = homeDir;
+        _homeDir = homeDir,
+        _net = net ?? NetClient();
 
   final StoreDaos _daos;
   final LibraryService _library;
+  final NetClient _net;
   final String _homeDir;
 
   /// 导入任务（单实例，契约无 jobID）。
@@ -103,7 +107,7 @@ class WebDAVService {
     );
   }
 
-  WebDavClient _client() => WebDavClient(_connection());
+  WebDavClient _client() => WebDavClient(_connection(), net: _net);
 
   // ---- 目录 / 文件 ----------------------------------------------------
 

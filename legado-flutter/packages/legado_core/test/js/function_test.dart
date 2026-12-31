@@ -100,10 +100,6 @@ void main() {
   });
 
   group('this', () {
-    test('普通函数调用 this 为 undefined', () async {
-      expect(await run('var f = function() { return this; }; f() === undefined'), true);
-    }, skip: dartOnly);
-
     test('方法调用 this 指向对象', () async {
       expect(await run('var o = {n: 1, f: function() { return this.n; }}; o.f()'), 1);
     });

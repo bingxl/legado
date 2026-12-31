@@ -22,11 +22,10 @@ void main() {
     test('脚本可以读写 bindings 里的 Map', () async {
       final meta = <String, Object?>{'a': 1};
       final v = await run('meta.a = 9; meta.a', bindings: {'meta': meta});
-      // 脚本内部读写绑定值两边都一样
       expect(v, 9);
-      // 但「改动传回 Dart 侧」只有解释器能做到：QuickJS 在独立 isolate 里，
-      // 绑定值是拷贝过去的（真实 Rhino 里也是拷贝，书源不该依赖这个）。
-      if (dartEngine) expect(meta['a'], 9);
+      // QuickJS 在独立 isolate 里，绑定值是拷贝过去的（真实 Rhino 里也是拷贝，
+      // 书源不该依赖脚本对宿主 Map 的原地修改回传）。
+      expect(meta['a'], 1);
     });
   });
 

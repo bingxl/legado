@@ -57,13 +57,9 @@ void main() {
       expect(await run("JSON.stringify({a: [1, 'x'], b: true})"), '{"a":[1,"x"],"b":true}');
     });
 
-    test('stringify 跳过函数，undefined 因值模型等价于 null 而输出 null', () async {
+    test('stringify 跳过函数与 undefined 字段', () async {
       expect(await run("JSON.stringify({a: 1, f: function(){}})"), '{"a":1}');
-      // 真 JS 的 JSON.stringify 会直接丢掉 undefined 字段（解释器输出 null）。
-      expect(
-        await run("JSON.stringify({a: 1, u: undefined})"),
-        dartEngine ? '{"a":1,"u":null}' : '{"a":1}',
-      );
+      expect(await run("JSON.stringify({a: 1, u: undefined})"), '{"a":1}');
     });
 
     test('parse 失败给出位置信息', () async {

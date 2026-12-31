@@ -39,6 +39,7 @@ class ExportModule extends CoreModule {
       daos: store.daos,
       reader: reader.service,
       homeDir: ctx.homeDir,
+      net: store.sharedNet,
     );
     _service = export;
     instance = this;

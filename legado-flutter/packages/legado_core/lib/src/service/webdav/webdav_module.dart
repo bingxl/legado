@@ -31,6 +31,7 @@ class WebDAVModule extends CoreModule {
         homeDir: ctx.homeDir,
       ),
       homeDir: ctx.homeDir,
+      net: store.sharedNet,
     );
     _service = service;
 

@@ -18,7 +18,7 @@ class RssModule extends CoreModule {
   void register(Registry registry, LegadoContext ctx) {
     final store = StoreModule.instance;
     if (store == null) throw StateError('rss 依赖 store');
-    final service = RssService(store.daos);
+    final service = RssService(store.daos, net: store.sharedNet);
     _service = service;
 
     registry.method('Rss.Source.List', (args) async => service.listSources());

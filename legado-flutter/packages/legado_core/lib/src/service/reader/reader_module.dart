@@ -46,6 +46,9 @@ class ReaderModule extends CoreModule {
     }
     final images = ImageCacheService(
       homeDir: ctx.homeDir,
+      // 图片下载与书源/视频源共用 CookieStore 与 CF 验证凭证，否则登录后的
+      // 漫画图床、验证过的站点图片会各自带不上凭据。
+      net: store.sharedNet,
       // 图片解密挂到书源抓取服务上：它持有规则上下文（变量/jsLib/cookie），
       // 缓存层只负责「下载 → 交出去处理 → 覆盖写」。
       decodeImage: (origin, url, bytes) async {

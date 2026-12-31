@@ -65,16 +65,9 @@ JsHostObject _resp(String body, {int status = 200}) => JsHostObject(
 
 /// 断言登录脚本抛出的文案。
 ///
-/// Dart 解释器在**函数调用边界**把 JS `throw` 包成 `JsException('调用出错: …')`，
-/// 文案被吞（`interpreter.dart` 的 `_evalCall` 兜底 catch 不认 JsThrow），
-/// 只有 QuickJS 能拿到原文 —— 所以文案断言按引擎分支。
+/// 断言登录脚本抛出的文案包含可读原因。
 void expectThrowMessage(String message, String part) {
-  if (dartEngine) {
-    expect(message, isNotEmpty);
-    expect(message, isNot(contains('ReferenceError')));
-  } else {
-    expect(message, contains(part));
-  }
+  expect(message, contains(part));
 }
 
 void main() {
@@ -349,7 +342,7 @@ void main() {
         'form': <String, String>{'账号': 'a@b.c', '密码': 'secret'},
       });
       expectThrowMessage(e.message, '响应里没有 token');
-      if (!dartEngine) expect(e.message, contains('HTTP 200'));
+      expect(e.message, contains('HTTP 200'));
       expect(stored, isEmpty);
     });
 
@@ -368,7 +361,7 @@ void main() {
         'form': <String, String>{'账号': 'a@b.c', '密码': 'wrong'},
       });
       expectThrowMessage(e.message, '账号或密码错误');
-      if (!dartEngine) expect(e.message, contains('error 1004'));
+      expect(e.message, contains('error 1004'));
 
       final limited = createJavaObject(
         variables: stored,

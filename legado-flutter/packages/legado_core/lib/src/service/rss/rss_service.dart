@@ -10,15 +10,20 @@ import '../../store/store.dart';
 /// `rssSources.sourceUrl` 与 `rssArticles.origin` 是业务主键，契约里的 int id
 /// 一律映射到 SQLite rowid（文章是 `(origin, link)` 复合主键，只能靠 rowid）。
 class RssService {
-  RssService(this._daos) : _net = NetClient();
+  RssService(this._daos, {NetClient? net})
+      : _net = net ?? NetClient(),
+        _ownsNet = net == null;
 
   final StoreDaos _daos;
   final NetClient _net;
+  final bool _ownsNet;
 
   /// 未分组的订阅源 / 收藏都落在这个名字下，与原版列默认值一致。
   static const String defaultGroup = '默认分组';
 
-  void close() => _net.close();
+  void close() {
+    if (_ownsNet) _net.close();
+  }
 
   // ---- 源 -------------------------------------------------------------
 

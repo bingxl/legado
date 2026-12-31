@@ -47,8 +47,6 @@ void main() {
     test('严格相等不转换类型', () async {
       expect(await run("1 === '1'"), false);
       expect(await run('1 === 1.0'), true);
-      // 解释器把 undefined 建模成 null；真 JS 是 null === undefined → false。
-      if (dartEngine) expect(await run('null === undefined'), true);
     });
 
     test('宽松相等做类型转换', () async {
@@ -114,8 +112,6 @@ void main() {
 
     test('instanceof', () async {
       expect(await run('[] instanceof Array'), true);
-      // 真 JS 里原始字符串不是 String 的实例（解释器把它当包装对象）。
-      if (dartEngine) expect(await run("'x' instanceof String"), true);
       expect(await run('/a/ instanceof RegExp'), true);
     });
 

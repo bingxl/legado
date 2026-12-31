@@ -209,9 +209,10 @@ typedef CaptchaHandler = Future<String?> Function(Uri imageUri);
 
 /// 宿主能力注册表（进程级单例）。
 ///
-/// 为什么用全局而不是构造参数：书源、RSS、导出等模块各自 `new NetClient()`，
-/// 逐个透传会把「App 注册一次」变成「改十几处构造」。注册表只在这里存一个
-/// 函数指针，测试里 `register(null)` 就能回到「没有宿主」的原始行为。
+/// 为什么用全局而不是构造参数：生产装配虽已统一注入 `StoreModule.sharedNet`，
+/// 但各 Service 的构造函数仍允许独立 `NetClient`（单测、CLI 自建客户端等），
+/// 逐个透传宿主回调会把「App 注册一次」变成「改十几处构造」。注册表只在这里
+/// 存一个函数指针，测试里 `register(null)` 就能回到「没有宿主」的原始行为。
 class HostVerification {
   HostVerification._();
 
