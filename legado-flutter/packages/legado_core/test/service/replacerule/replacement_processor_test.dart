@@ -68,6 +68,7 @@ void main() {
   test('正则规则按 sortOrder 串行执行', () {
     addRule(pattern: r'\s+', replacement: ' ', order: 1, name: '压空白');
     addRule(pattern: '广告', isRegex: false, order: 2, name: '去广告');
+    expect(store.daos.replaceRule.all, hasLength(2));
     expect(processor.content('正文   广告   内容', target), '正文  内容');
   });
 

@@ -114,13 +114,23 @@ class ReplaceRuleDao {
       .map((r) => ReplaceRule.fromRow(r))
       .toList();
 
+  int _lastGeneratedId = 0;
+
   void insert(ReplaceRule rule) {
     // Kotlin 的 id 默认是 System.currentTimeMillis()（autoGenerate）；
-    // 调用方没显式给 id 时这里补一个，避免所有规则都落在 id=0 上互相覆盖。
-    final fixed = rule.id == 0
-        ? rule.copyWith(id: DateTime.now().millisecondsSinceEpoch)
-        : rule;
+    // 但同一毫秒连续插入多条（批量导入 / 单测）会撞 id 并被 INSERT OR REPLACE
+    // 覆盖，所以补 id 时保证严格大于表内最大 id 与上次生成值。
+    final fixed = rule.id == 0 ? rule.copyWith(id: _nextId()) : rule;
     _db.execute(_insertSql, _params(fixed));
+  }
+
+  int _nextId() {
+    final maxId = _db
+        .select('SELECT COALESCE(MAX(id), 0) AS m FROM `$_table`')
+        .first['m'] as int;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _lastGeneratedId = now > _lastGeneratedId ? now : _lastGeneratedId + 1;
+    return _lastGeneratedId > maxId ? _lastGeneratedId : maxId + 1;
   }
 
   void update(ReplaceRule rule) {
