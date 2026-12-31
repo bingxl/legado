@@ -1,9 +1,8 @@
 # Agent 源调试与编辑指南
 
-> **目标**：Agent 只拿到本指南 + `tools/agent-legado/` 二进制 + 一个源 JSON 文件，即可独立完成书源/视频源的**语法校验、全链路调试、定位修复与交付**，无需阅读项目源码，也无需安装 Dart/Flutter。
+> **目标**：Agent 只拿到本指南 + `legado` CLI 可执行文件 + 一个源 JSON 文件，即可独立完成书源/视频源的**语法校验、全链路调试、定位修复与交付**，无需阅读项目源码，也无需安装 Dart/Flutter。
 >
-> **二进制**：`tools/agent-legado/bin/legado.exe`（Windows x64，AOT 编译，内核纯 Dart + QuickJS + SQLite）。
-> `tools/agent-legado/lib/quickjs_bridge.dll` 必须与 `bin/` 保持同级目录结构，不可单独移动 exe。
+> **CLI 获取**：从 GitHub Release 下载 `legado-cli-<version>-<platform>-<arch>.zip`（Windows / Linux / macOS；Android 不提供 CLI），或按 §8 从源码构建。解压后保持 `bin/` 与 `lib/` 同级目录结构，不可单独移动可执行文件。
 >
 > **红线**：编写/调试源期间**禁止修改项目代码**（`legado_core`、`app/`、`scripts/`、`docs/` 一律不动）。只允许改源 JSON 与站点笔记。若证据表明根因在内核，停下并产出「代码更改计划」交用户确认。
 
@@ -11,10 +10,12 @@
 
 ## 0. 三分钟上手
 
-设 `LEGADO` 为二进制绝对路径，例如：
+设 `LEGADO` 为解压后的 CLI 可执行文件绝对路径，例如：
 
 ```powershell
-$LEGADO = 'C:\Users\bingx\work\code\legado\tools\agent-legado\bin\legado.exe'
+# Windows（解压 legado-cli-*-windows-x64.zip 后）
+$LEGADO = 'C:\Tools\legado-cli-windows-x64\bin\legado.exe'
+# Linux / macOS：$LEGADO='.../legado-cli-<platform>/bin/legado'
 $SOURCE = 'C:\Users\bingx\work\code\legado\sources\canovel_book_source.json'
 ```
 
@@ -53,7 +54,7 @@ $SOURCE = 'C:\Users\bingx\work\code\legado\sources\canovel_book_source.json'
 
 ---
 
-## 1. 二进制命令契约
+## 1. CLI 命令契约
 
 ### 1.1 `source check`
 
@@ -100,7 +101,7 @@ legado [--home <dir>] source debug <file.json> <key> [--kind book|video] [--out 
 |---|---|
 | `ok` | 链路是否无异常走完 |
 | `entries[]` | 时间线日志：`{level,stage,message,timeMs,elapsedMs}`；包含 `java.log:` 的脚本中间输出 |
-| `steps[]` / `captures[]` | 每次 HTTP 的**原始请求与原始响应**：`request{method,url,headers,body}`、`response{statusCode,headers,body,length,truncated}`、`step`、`label`、`elapsedMs`。书源默认完整不截断；视频源 UI 路径截断 8KB，二进制调试 `fullBody=true` 亦完整 |
+| `steps[]` / `captures[]` | 每次 HTTP 的**原始请求与原始响应**：`request{method,url,headers,body}`、`response{statusCode,headers,body,length,truncated}`、`step`、`label`、`elapsedMs`。书源默认完整不截断；视频源 UI 路径截断 8KB，CLI 调试 `fullBody=true` 亦完整 |
 | `outputs{}` | 每步规则求值后的**实际输出**：书源 `search`/`explore`/`info`/`toc`/`content`，视频源 `search`/`explore`/`detail`/`episodes`/`play` |
 | `result` | 视频源最后一步结构化结果 |
 
@@ -297,9 +298,16 @@ legado call <Domain.Verb> '[args...]'
 
 ---
 
-## 8. 二进制重建与平台说明
+## 8. CLI 产物、平台说明与本地重建
 
-二进制丢失或换机器时，在含完整源码的 `legado-flutter/` workspace 下重建：
+**发布产物（GitHub Release）**：
+- `legado-flutter-<version>-<abi>.apk` / `legado-flutter-<version>-universal.apk`：Android 软件包（不提供 CLI）。
+- `legado-flutter-<version>-windows-x64.zip`、`legado-flutter-<version>-linux-x64.tar.gz`、`legado-flutter-<version>-macos-<arch>.zip`：桌面软件包。
+- `legado-cli-<version>-windows-x64.zip`、`legado-cli-<version>-linux-x64.tar.gz`、`legado-cli-<version>-macos-<arch>.zip`：CLI 产物（与 legado 软件共用同一内核，agent 调试用这份）。
+
+CLI 解压后目录为 `bin/legado`（Windows 为 `legado.exe`）与 `lib/`（`quickjs_bridge.dll/.so/.dylib`，Linux 另含 `libsqlite3.so`），两者必须保持相对位置。Windows 依赖系统 `winsqlite3.dll`（Win10/11 自带）；macOS 依赖系统 `libsqlite3.dylib`；Linux 发布包已自带 SQLite 与 QuickJS，无需安装 `libsqlite3-dev`。接外网调试时如系统配置了 HTTP 代理，CLI 走 `ProxyRegistry` 的 `system` 模式自动读取。
+
+**从源码本地重建**（需含完整源码的 `legado-flutter/` workspace 与 Dart/Flutter SDK）：
 
 ```powershell
 cd legado-flutter
@@ -307,7 +315,7 @@ dart pub get
 dart build cli -t packages/legado_cli/bin/legado.dart -o <输出目录>
 ```
 
-产物位于 `<输出目录>/bundle/bin/legado.exe` 与 `<输出目录>/bundle/lib/quickjs_bridge.dll`，两者需保持 `bin/` 与 `lib/` 同级结构。Windows 依赖系统 `winsqlite3.dll`（Win10/11 自带）。接外网调试时如系统配置了 HTTP 代理，二进制走 `ProxyRegistry` 的 `system` 模式自动读取。
+产物位于 `<输出目录>/bundle/bin/legado(.exe)` 与 `<输出目录>/bundle/lib/`。Linux 默认按源码编译 SQLite 并随产物打包（根 `pubspec.yaml` 的 sqlite3 hooks 已配置 `linux: source`），产物可脱离 `libsqlite3-dev` 运行。
 
 **进阶参考**（仅在需要查字段细节时阅读）：
 - `legado-flutter/docs/书源字段表.md` —— 书源字段完整契约、请求头优先级、`imageDecode`

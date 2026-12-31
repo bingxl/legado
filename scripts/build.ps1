@@ -3,13 +3,15 @@
 # 用法：
 #   pwsh -File scripts/build.ps1                        # Windows release
 #   pwsh -File scripts/build.ps1 -Target android        # Android APK（release）
-#   pwsh -File scripts/build.ps1 -Target cli            # 独立 CLI（bundle 目录，exe + sqlite3.dll）
+#   pwsh -File scripts/build.ps1 -Target linux          # Linux 桌面 release（需在 Linux 上执行）
+#   pwsh -File scripts/build.ps1 -Target macos          # macOS 桌面 release（需在 macOS 上执行）
+#   pwsh -File scripts/build.ps1 -Target cli            # 独立 CLI（bundle 目录，bin/legado + lib/）
 #   pwsh -File scripts/build.ps1 -Configuration debug
 #
 # 与旧版的差别：不再有 Go core、不再有 gomobile/AAR/NDK。
 # 「同一套 Dart 代码 + 一条 flutter build」就是全部构建流程。
 param(
-    [ValidateSet('windows', 'android', 'linux', 'cli')]
+    [ValidateSet('windows', 'android', 'linux', 'macos', 'cli')]
     [string]$Target = 'windows',
     [ValidateSet('debug', 'release', 'profile')]
     [string]$Configuration = 'release',
@@ -60,7 +62,8 @@ $ext = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
 # build hooks（"does not support build hooks, use 'dart build' instead"）。
 # `dart build cli` 产出的是 bundle 目录：
 #   <out>/bundle/bin/legado.exe
-#   <out>/bundle/lib/sqlite3.dll      ← exe 按 ../lib 相对路径找它，不能挪
+#   <out>/bundle/lib/quickjs_bridge.dll   ← exe 按 ../lib 相对路径找它，不能挪
+# （Linux 的 lib/ 另含随包 SQLite）
 # 代价是「单文件」变成「目录」，换来的是 Windows/Android 都不用自带 dll。
 if ($Target -eq 'cli') {
     $dart = Get-Dart

@@ -32,6 +32,10 @@ class HeadlessBrowserHost {
   static void dispose() => instance._dispose();
 
   void _install() {
+    // 未接入内置浏览器的平台（Linux / macOS）不注册宿主处理器：
+    // HostBackstage.canRunPage / canTransport 为 false，内核直接退回普通 HTTP，
+    // 不会尝试创建不存在的 WebView。
+    if (!WebViewBridge.supported) return;
     HostBackstage.registerPage(_runPage);
     HostBackstage.registerTransport(_transport);
   }

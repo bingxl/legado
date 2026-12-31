@@ -16,6 +16,8 @@ package-lock.json
 
 # 构建产物：CLI 单文件可执行、APK 副本
 /dist/
+# 本地临时编译产物（二进制不提交，统一由 GitHub Release 构建分发）
+/tools/
 
 # Flutter/Dart：workspace 只有根 lock 入库，其余全是可再生产物
 /legado-flutter/.dart_tool/

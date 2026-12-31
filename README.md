@@ -1,7 +1,7 @@
 # Legado（Flutter 版）
 
 一款开放式阅读器的 Flutter 全量重写实现：以**纯 Dart 内核 + Flutter UI** 读取原版 Legado 的书源，
-支持 Android 与 Windows 双平台，功能与原版对齐。
+支持 Android 与 Windows / Linux / macOS 桌面平台，功能与原版对齐。
 
 本软件本身不内置书籍内容，而是通过**书源**（JSON 规则）从网站抓取小说、漫画、有声书，
 也支持导入本地 TXT / EPUB / PDF / 漫画压缩包。
@@ -22,7 +22,7 @@ legado-flutter/
 │   ├── legado_core/    # 纯 Dart 内核：领域模型、书源规则引擎、网络、持久化、服务层
 │   │                   #   ⚠️ 禁止 import flutter / dart:ui（测试强制）
 │   └── legado_cli/     # CLI 宿主：dart run legado_cli:legado，无 UI 直接跑内核
-└── app/                # Flutter 应用（Android / Windows），只负责 UI 与平台通道
+└── app/                # Flutter 应用（Android / Windows / Linux / macOS），只负责 UI 与平台通道
 ```
 
 - `app/`（Kotlin 原版）与其它的原版代码**不在本分支**；本分支只包含 Flutter 主线。
@@ -73,7 +73,7 @@ test -d ../legado-master || git worktree add ../legado-master master            
 - **朗读**：系统 TTS，前台保活，后台持续播放。
 - **登录与反爬**：内置 WebView 支持网页登录、Cloudflare 人机验证、Cookie 结构化导入。
 - **数据管理**：书架分组、WebDAV 备份、替换净化规则、RSS 订阅、缓存过期策略。
-- **跨平台**：Android（arm64-v8a / armeabi-v7a / x86_64）与 Windows x64 便携版。
+- **跨平台**：Android（arm64-v8a / armeabi-v7a / x86_64）与 Windows / Linux / macOS 桌面版。
 
 ---
 
@@ -87,6 +87,8 @@ test -d ../legado-master || git worktree add ../legado-master master            
 | Dart / Flutter | SDK ^3.10.0；当前工具链 Flutter 3.50.4 / Dart 3.14.4 | 版本以 `AGENTS.md` 与 `legado-flutter/docs/ai-dev-环境配置.md` 为准 |
 | Android SDK | NDK 29.0.14206865、CMake 3.22.1 | 仅 Android 构建需要 |
 | Windows 构建 | WebView2 Runtime、`nuget` 在 PATH | 仅 Windows 桌面构建需要 |
+| Linux 构建 | clang、cmake、ninja、pkg-config、libgtk-3-dev、liblzma-dev | 仅 Linux 桌面构建需要 |
+| macOS 构建 | Xcode、CocoaPods | 仅 macOS 桌面构建需要 |
 
 Windows 上的 Gradle daemon JVM 由 `app/android/gradle/gradle-daemon-jvm.properties` 固定为 25，
 换机器只需装任一 JDK 25。Windows 桌面构建依赖 NuGet 拉 WebView2/WIL/CppWinRT，
@@ -102,9 +104,10 @@ cd legado-flutter
 dart pub get
 ```
 
-sqlite3 分平台取源：Android 用 `third_party/sqlite` 的 amalgamation 本地编译
-（系统 `libsqlite3.so` 不对应用开放），其它平台用系统库（Windows 用 `winsqlite3.dll`），
-不下载、不编译。换机构建的常见坑见 `docs/flutter-全量迁移规划.md` §八。
+sqlite3 分平台取源：Android / Linux 用 `third_party/sqlite` 的 amalgamation 本地编译
+（Android 系统 `libsqlite3.so` 不对应用开放；Linux 发布包自带 SQLite，不依赖用户安装
+`libsqlite3-dev`），其它平台用系统库（Windows 用 `winsqlite3.dll`，macOS 用系统
+`libsqlite3.dylib`），不下载。换机构建的常见坑见 `docs/flutter-全量迁移规划.md` §八。
 
 ### 4.3 运行与测试
 
@@ -135,19 +138,37 @@ flutter build apk --debug --target-platform=android-arm64   # Android debug（�
 flutter build apk --release --split-per-abi                 # Android 分架构 release APK
 flutter build apk --release                                 # Android universal APK
 flutter build windows --release                             # Windows x64 便携包
+flutter build linux --release                               # Linux x64 便携包
+flutter build macos --release                               # macOS 应用（legado.app）
+```
+
+CLI 独立产物（与 App 共用同一内核）：
+
+```bash
+cd legado-flutter/packages/legado_cli
+dart build cli -t bin/legado.dart -o <输出目录>            # 产物在 <输出目录>/bundle/{bin,lib}
 ```
 
 - debug 构建在 `app/android/app/build.gradle.kts` 里限制了只打 arm64-v8a，
   避免把三套 ABI 的 `.so` 都塞进去（可省约 66 MB）。
-- 产物位置：`app/build/app/outputs/flutter-apk/` 与 `app/build/windows/x64/runner/Release/`。
+- 产物位置：`app/build/app/outputs/flutter-apk/`、`app/build/windows/x64/runner/Release/`、
+  `app/build/linux/x64/release/bundle/`、`app/build/macos/Build/Products/Release/legado.app`。
+- Linux 桌面版不打包内嵌 WebView（上游 `flutter_inappwebview_linux` 依赖的 WPE WebKit 在
+  Ubuntu 24.04 官方源已移除，根 `pubspec.yaml` 用 `third_party/flutter_inappwebview_linux_stub`
+  占位）；需要网页验证 / 网页登录的书源在 Linux 上走「复制地址 + 粘贴请求头」兜底。
 - 也可在仓库根用 `Taskfile.yml`（`task` 命令）或 `scripts/build.ps1` 一键构建：
   `task apk:armv8`（默认）、`task apk:install`（构建并安装到已连设备）。
 
 ### 4.5 发布
 
-`.github/workflows/flutter-release.yml` 在 `flutter` 分支打 tag 时自动构建 Android APK 与
-Windows 便携包并发布到 GitHub Release。版本号取自 tag（`vX.Y.Z` 或 `vX.Y.Z+build`），
-会写回 `app/pubspec.yaml` 的 version。
+`.github/workflows/flutter-release.yml` 在 `flutter` 分支打 tag 时自动构建并发布到 GitHub Release：
+
+- **Android**：universal + 分架构 APK（不提供 CLI）。
+- **Windows / Linux / macOS**：应用软件包（`legado-flutter-<version>-<platform>-<arch>.zip|tar.gz`）
+  与 CLI 产物（`legado-cli-<version>-<platform>-<arch>.zip|tar.gz`）。CLI 包内为 `bin/legado`
+  与 `lib/`（QuickJS 桥接库；Linux 另含随包 SQLite），必须保持同级目录结构。
+
+版本号取自 tag（`vX.Y.Z` 或 `vX.Y.Z+build`），会写回 `app/pubspec.yaml` 的 version。
 
 ### 4.6 开发约定
 

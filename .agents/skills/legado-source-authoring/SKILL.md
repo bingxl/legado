@@ -11,7 +11,7 @@ description: 编写、调试与修复 legado 书源与视频源（sources/*.json
 >
 > 书源（小说/漫画）字段见 `legado-flutter/docs/书源字段表.md`；视频源字段见 `docs/视频源字段表.md`，
 > 制作方法与标准见 `docs/视频源制作指南.md`，站点笔记见 `sources/docs/视频源笔记/`。
-> 若只持有 `tools/agent-legado/` 二进制而无源码/Dart SDK，按 `docs/agent-源调试与编辑指南.md` 独立作业。
+> 若只持有 `legado` CLI 可执行文件（GitHub Release 的 `legado-cli-*` 产物）而无源码/Dart SDK，按 `docs/agent-源调试与编辑指南.md` 独立作业。
 
 ## 0. 红线（先看这条，再动手）
 

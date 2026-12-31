@@ -9,21 +9,28 @@ environment:
 # meta 只是注解包、无二进制，提到 1.19 对 Flutter 侧无影响。
 dependency_overrides:
   meta: ^1.19.0
+  # Linux 桌面不打包内嵌 WebView：上游 flutter_inappwebview_linux 依赖 WPE WebKit，
+  # 而 Ubuntu 24.04 起官方源已移除 wpewebkit 包（CI ubuntu-latest 无法编译）。
+  # 用空占位包替换后 Linux 软件包可正常构建；其它平台仍用各自官方实现。
+  flutter_inappwebview_linux:
+    path: third_party/flutter_inappwebview_linux_stub
 
 # sqlite3 的构建钩子默认从 GitHub 下载预编译 .so，本机直连 GitHub 会超时；
 # 同时 Android 系统 libsqlite3.so 不对应用开放（不在 public_libraries.txt），
 # Windows 本机编译又会因 vswhere 输出的中文 VS 描述被 GBK 控制台编码搅坏而崩溃。
 # 所以分平台走不同来源（需要 sqlite3 ≥3.9.1 的按平台 source 配置）：
-# - android: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，来自
-#   sqlite.org 而非 GitHub）本地编译，NDK clang 由 Flutter 钩子输入直接提供；
-# - 其它平台（Windows CLI / dart test / Linux CI）: system —— Windows 加载系统自带的
-#   winsqlite3.dll，Linux 由 CI 安装 libsqlite3-dev 提供 libsqlite3.so，均不下载、
-#   不编译，也避免 dart test 下 bundled 产物落在已清理的临时目录导致加载失败。
+# - android / linux: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，来自
+#   sqlite.org 而非 GitHub）本地编译：Android 系统库不对应用开放，Linux 发布包自带
+#   SQLite 后不依赖用户安装 libsqlite3-dev（只装运行时 libsqlite3.so.0 时缺 .so 符号链接）；
+# - 其它平台（Windows CLI / dart test / macOS）: system —— Windows 加载系统自带的
+#   winsqlite3.dll，macOS 加载系统 libsqlite3.dylib，dart test 走系统库不下载、不编译，
+#   也避免 dart test 下 bundled 产物落在已清理的临时目录导致加载失败。
 hooks:
   user_defines:
     sqlite3:
       source:
         android: source
+        linux: source
         default: system
       path: third_party/sqlite/sqlite3.c
       name:

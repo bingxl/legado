@@ -18,7 +18,7 @@
 > - `legado-flutter/packages/legado_core` —— 纯 Dart 内核（领域模型、书源规则引擎、持久化、服务层），
 >   **禁止 import flutter**；由 `test/no_flutter_import_test.dart` 强制检查。
 > - `legado-flutter/packages/legado_cli` —— CLI 宿主，可用 `dart run legado_cli:legado` 直接跑内核。
-> - `legado-flutter/app` —— Flutter 应用（Android / Windows）。
+> - `legado-flutter/app` —— Flutter 应用（Android / Windows / Linux / macOS）。
 > - `sources/` —— 私有 git submodule（`bingxl/legado-private-sources`），存放**全部具体书源/视频源 JSON 与站点笔记**
 >   （含 `sources/docs/书源笔记/`、`sources/docs/视频源笔记/`）；以后制作、编辑的源只在此 submodule 内进行，
 >   改完在 submodule 内提交，再回主仓库更新 gitlink。
@@ -97,6 +97,11 @@ flutter analyze                      # 静态检查（要求 0 error）
 flutter build apk --debug            # Android debug APK
 flutter build apk --release
 flutter build windows --release      # Windows 桌面
+flutter build linux --release        # Linux 桌面（需在 Linux 上执行）
+flutter build macos --release        # macOS 桌面（需在 macOS 上执行）
+
+cd ../packages/legado_cli
+dart build cli -t bin/legado.dart -o <输出目录>   # 独立 CLI：<输出目录>/bundle/{bin,lib}
 ```
 
 仓库根的 `scripts/build.ps1`（跨平台构建）、`scripts/check-methods.ps1`（内核方法名交叉校验）、
@@ -104,9 +109,16 @@ flutter build windows --release      # Windows 桌面
 
 - 内核约束：`legado_core` 只能依赖纯 Dart 包，**不得出现 `flutter` / `dart:ui`**；
   新增依赖后跑 `dart test packages/legado_core/test/no_flutter_import_test.dart`。
-- sqlite3 分平台取源（见根 `pubspec.yaml` 的 `hooks`）：Android 用 `third_party/sqlite`
-  的 amalgamation 本地编译（系统 `libsqlite3.so` 不对应用开放）；其它平台用系统库
-  （Windows 用 `winsqlite3.dll`），不下载、不编译。换机构建坑见 `docs/flutter-全量迁移规划.md` §八。
+- sqlite3 分平台取源（见根 `pubspec.yaml` 的 `hooks`）：Android / Linux 用 `third_party/sqlite`
+  的 amalgamation 本地编译（Android 系统 `libsqlite3.so` 不对应用开放；Linux 发布包自带 SQLite，
+  不依赖 `libsqlite3-dev`）；其它平台用系统库（Windows 用 `winsqlite3.dll`，macOS 用系统
+  `libsqlite3.dylib`），不下载。换机构建坑见 `docs/flutter-全量迁移规划.md` §八。
+- **Linux 桌面不打包内嵌 WebView**：上游 `flutter_inappwebview_linux` 依赖的 WPE WebKit 在
+  Ubuntu 24.04 官方源已移除，根 `pubspec.yaml` 用 `dependency_overrides` 把
+  `flutter_inappwebview_linux` 指向 `third_party/flutter_inappwebview_linux_stub`（空实现，
+  仅满足插件注册）；`WebViewBridge.supported` 不含 Linux / macOS，`HeadlessBrowserHost` 在
+  不支持平台不注册宿主处理器，验证/登录走「复制地址 + 粘贴请求头」兜底。
+  `flutter_tts` vendored fork 已补 macOS 实现（`third_party/flutter_tts/macos/`）。
 - **debug APK 只打包 arm64-v8a**：`app/android/app/build.gradle.kts` 的 `debug` buildType 配了
   `ndk.abiFilters += "arm64-v8a"`，任何入口（命令行 / IDE Run）的 debug 构建都只含 arm64 的 .so，
   不会再打进 x86_64 / armeabi-v7a 的 `libflutter.so`（合计约 66 MB）。构建命令可加
