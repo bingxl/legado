@@ -65,8 +65,17 @@ android {
             // debug 包只打 arm64-v8a：真机调试用不到 x86_64 / armeabi-v7a，
             // 这两份 libflutter.so 合计约 66 MB，是 debug APK 体积的主要来源。
             // release 不做限制，仍出全架构包。
-            ndk {
-                abiFilters += "arm64-v8a"
+            //
+            // `flutter build apk --split-per-abi` 会传 -Psplit-per-abi=true 并启用
+            // splits.abi；此时 AGP 不允许任何 variant 再声明 ndk.abiFilters（报
+            // "Conflicting configuration ... cannot be present when splits abi filters
+            // are set"），所以仅在非 split-per-abi 构建时加这条过滤。
+            val splitPerAbi =
+                project.findProperty("split-per-abi")?.toString()?.toBoolean() == true
+            if (!splitPerAbi) {
+                ndk {
+                    abiFilters += "arm64-v8a"
+                }
             }
         }
         release {
