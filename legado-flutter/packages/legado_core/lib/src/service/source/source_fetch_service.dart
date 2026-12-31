@@ -32,15 +32,6 @@ import '../shelf/shelf_service.dart';
 final Logger _log = Logger('legado.js');
 
 /// 书源脚本里 `console.log` / `print` 的输出。
-void _logJsMessage(String level, String msg) {
-  if (level == 'warn') {
-    _log.warning(msg);
-  } else if (level == 'error') {
-    _log.severe(msg);
-  } else {
-    _log.info(msg);
-  }
-}
 
 /// 发现分类视图。
 ///
@@ -178,14 +169,13 @@ class SourceFetchService {
         _shelf = shelf,
         _homeDir = homeDir,
         _net = net ?? NetClient(),
-        _ownsNet = net == null,
-        _js = createJsEngine(onLog: _logJsMessage);
+        _ownsNet = net == null;
 
   final StoreDaos _daos;
   final ShelfService _shelf;
   final NetClient _net;
   final bool _ownsNet;
-  final JsEngine _js;
+  late final JsEngine _js = createJsEngine(onLog: _onJsLog);
 
   /// 发现分类的落盘缓存（只存 JS 输出，对齐原版 ACache("explore")）。
   late final ExploreKindCache _exploreCache = ExploreKindCache(_daos.cache);
@@ -224,6 +214,23 @@ class SourceFetchService {
   /// 并发场景（阅读器同时在抓别的书）由调用方按 `sourceUrl` 过滤。
   void Function(SourceDebugCapture capture)? debugSink;
 
+  /// 脚本 `java.log` 的调试打点：非空时把脚本中间输出一并收进调试日志。
+  void Function(String level, String message)? debugLogSink;
+
+  void _onJsLog(String level, String msg) {
+    debugLogSink?.call(level, msg);
+    if (level == 'warn') {
+      _log.warning(msg);
+    } else if (level == 'error') {
+      _log.severe(msg);
+    } else {
+      _log.info(msg);
+    }
+  }
+
+  /// 调试捕获里响应正文的截断长度；null 表示完整输出（CLI agent 调试用）。
+  int? debugMaxBodyChars;
+
   void _emitCapture({
     required BookSource source,
     required String step,
@@ -242,6 +249,14 @@ class SourceFetchService {
       statusCode: response.statusCode,
       body: body,
       elapsedMs: elapsedMs,
+      requestMethod: response.requestMethod,
+      requestUrl: (response.requestUri ?? response.finalUri).toString(),
+      requestHeaders: response.requestHeaders,
+      requestBody: response.requestBody == null || response.requestBody!.isEmpty
+          ? ''
+          : utf8.decode(response.requestBody!, allowMalformed: true),
+      responseHeaders: response.headers,
+      maxBodyChars: debugMaxBodyChars,
     ));
   }
 
@@ -2166,6 +2181,7 @@ class SourceFetchService {
     }
 
     return createJavaObject(
+      onLog: (msg) => _onJsLog('log', msg),
       ajax: (url) => fetchUrl(url),
       ajaxAll: (urls) async =>
           await Future.wait([for (final url in urls) fetchUrl(url)]),

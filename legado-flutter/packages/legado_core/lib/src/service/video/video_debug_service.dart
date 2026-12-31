@@ -54,6 +54,7 @@ class VideoDebugResult {
     required this.captures,
     required this.elapsedMs,
     this.result,
+    this.outputs = const {},
   });
 
   final bool ok;
@@ -65,12 +66,18 @@ class VideoDebugResult {
   /// 最后一步的结构化结果（列表 / 详情 / 取流）。
   final Object? result;
 
+  /// 每一步的**实际输出**（规则求值之后的结构化产物），按 `search`/`explore`/
+  /// `detail`/`episodes`/`play` 分键；与 `steps`（原始响应）互补。
+  final Map<String, Object?> outputs;
+
   Map<String, Object?> toJson() => <String, Object?>{
         'ok': ok,
         'key': key,
         'elapsedMs': elapsedMs,
         'entries': [for (final entry in entries) entry.toJson()],
         'steps': [for (final capture in captures) capture.toJson()],
+        'captures': [for (final capture in captures) capture.toJson()],
+        'outputs': outputs,
         'result': result,
       };
 }
@@ -86,7 +93,11 @@ class VideoDebugService {
   /// - `play:<workUrl>|<epUrl>` 或 `play:<epUrl>` → 取流；
   /// - `explore:<分类地址>` 或 `分类::地址` → 发现列表 → 第一条详情 → 首集取流；
   /// - `search:<关键词>` 或普通词 → 搜索 → 第一条详情 → 首集取流。
-  Future<VideoDebugResult> run(String sourceUrl, String key) async {
+  Future<VideoDebugResult> run(
+    String sourceUrl,
+    String key, {
+    bool fullBody = false,
+  }) async {
     final source = _fetch.requireSource(sourceUrl);
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
@@ -96,6 +107,7 @@ class VideoDebugService {
     final watch = Stopwatch()..start();
     final entries = <VideoDebugEntry>[];
     final captures = <VideoDebugCapture>[];
+    final outputs = <String, Object?>{};
     Object? result;
     var lastStage = '调试';
 
@@ -116,6 +128,8 @@ class VideoDebugService {
     }
 
     final previousSink = _fetch.debugSink;
+    final previousMaxBodyChars = _fetch.debugMaxBodyChars;
+    if (fullBody) _fetch.debugMaxBodyChars = null;
     _fetch.debugSink = (capture) {
       if (capture.sourceUrl != source.videoSourceUrl) return;
       captures.add(capture);
@@ -144,6 +158,11 @@ class VideoDebugService {
           ' · 选集 ${detail.episodes.length} 条',
         );
         result = detail.toJson();
+        outputs['detail'] = detail.toJson();
+        outputs['episodes'] = <String, Object?>{
+          'count': detail.episodes.length,
+          'items': [for (final ep in detail.episodes) ep.toJson()],
+        };
         if (detail.episodes.isEmpty) {
           log('选集', '✗ 选集为空（检查 ruleVideoEpisodes.list）', level: 'error');
           ok = false;
@@ -160,6 +179,7 @@ class VideoDebugService {
         p.stop();
         log('取流', '︽取流完成', elapsedMs: p.elapsedMilliseconds);
         result = streams.toJson();
+        outputs['play'] = streams.toJson();
         log(
           '取流',
           '⇒候选流 ${streams.streams.length} 条'
@@ -172,6 +192,11 @@ class VideoDebugService {
       }
 
       Future<void> listThenDetail(List<VideoWorkView> list, String label) async {
+        final output = <String, Object?>{
+          'count': list.length,
+          'list': [for (final w in list) w.toJson()],
+        };
+        outputs[label] = output;
         if (list.isEmpty) {
           throw LegadoException(
             ErrorCode.invalid,
@@ -179,10 +204,7 @@ class VideoDebugService {
           );
         }
         log(label, '⇒命中 ${list.length} 条，取第一条继续：${list.first.name}');
-        result = <String, Object?>{
-          'count': list.length,
-          'list': [for (final w in list) w.toJson()],
-        };
+        result = output;
         await detailAndPlay(list.first.workUrl);
       }
 
@@ -203,6 +225,7 @@ class VideoDebugService {
         p.stop();
         log('取流', '︽取流完成', elapsedMs: p.elapsedMilliseconds);
         result = streams.toJson();
+        outputs['play'] = streams.toJson();
         log(
           '取流',
           '⇒候选流 ${streams.streams.length} 条'
@@ -257,6 +280,7 @@ class VideoDebugService {
       log(lastStage, '✗ $e', level: 'error');
     } finally {
       _fetch.debugSink = previousSink;
+      _fetch.debugMaxBodyChars = previousMaxBodyChars;
     }
 
     return VideoDebugResult(
@@ -264,6 +288,7 @@ class VideoDebugService {
       key: trimmed,
       entries: entries,
       captures: captures,
+      outputs: outputs,
       elapsedMs: watch.elapsedMilliseconds,
       result: result,
     );

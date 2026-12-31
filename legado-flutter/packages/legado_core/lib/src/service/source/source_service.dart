@@ -8,6 +8,7 @@ import '../../store/database.dart';
 import '../../store/store.dart';
 import 'source_group.dart';
 import 'explore_kind_cache.dart';
+import 'source_import_core.dart';
 import 'source_io.dart';
 
 /// 书源管理结果项（`Source.Validate` 用）。
@@ -279,6 +280,58 @@ class SourceService {
     final selected = ids.isEmpty
         ? _dao.all.where((source) => source.enabled).toList()
         : [for (final id in ids) _require(id)];
+    return validateSources(selected, items);
+  }
+
+  /// 直接校验一段源 JSON 文本（不入库、不联网），供 CLI/agent 使用。
+  List<SourceCheckResult> validateRaw(String raw, Map<String, Object?> items) {
+    final parsed = SourceTextParser.parseOne(
+      raw,
+      wrapperKeys: SourceTextParser.bookWrapperKeys,
+    );
+    if (parsed.failures.isNotEmpty) {
+      return [
+        for (final failure in parsed.failures)
+          SourceCheckResult(
+            sourceId: 0,
+            sourceName: failure.name,
+            ok: false,
+            issues: [
+              SourceCheckIssue(
+                level: 'error',
+                field: 'json',
+                message: failure.reason,
+              ),
+            ],
+          ),
+      ];
+    }
+    if (parsed.maps.isEmpty) {
+      return const [
+        SourceCheckResult(
+          sourceId: 0,
+          sourceName: '',
+          ok: false,
+          issues: [
+            SourceCheckIssue(
+              level: 'error',
+              field: 'json',
+              message: '没有解析出书源对象',
+            ),
+          ],
+        ),
+      ];
+    }
+    return validateSources(
+      [for (final map in parsed.maps) BookSource.fromJson(map)],
+      items,
+    );
+  }
+
+  List<SourceCheckResult> validateSources(
+    List<BookSource> selected,
+    Map<String, Object?> items,
+  ) {
     final check = <String, bool>{
       for (final entry in items.entries) entry.key.toLowerCase(): _flag(entry.value),
     };

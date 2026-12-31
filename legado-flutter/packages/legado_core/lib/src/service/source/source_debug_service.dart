@@ -62,6 +62,7 @@ class SourceDebugResult {
     required this.entries,
     required this.captures,
     required this.elapsedMs,
+    this.outputs = const {},
   });
 
   final bool ok;
@@ -69,11 +70,18 @@ class SourceDebugResult {
   final List<SourceDebugCapture> captures;
   final int elapsedMs;
 
+  /// 每一步的**实际输出**（规则求值之后的结构化产物），按 `search`/`explore`/
+  /// `info`/`toc`/`content` 分键；与 `captures`（规则求值之前的原始响应）互补。
+  final Map<String, Object?> outputs;
+
   Map<String, Object?> toJson() => <String, Object?>{
         'ok': ok,
         'elapsedMs': elapsedMs,
         'entries': [for (final entry in entries) entry.toJson()],
         'captures': [for (final capture in captures) capture.toJson()],
+        // 与 Video.Debug.Run 的 `steps` 同名，便于 agent 统一处理。
+        'steps': [for (final capture in captures) capture.toJson()],
+        'outputs': outputs,
       };
 }
 
@@ -91,7 +99,11 @@ class SourceDebugService {
   /// - `++地址` → 目录页；
   /// - `--地址` → 正文页；
   /// - 其它 → 当搜索关键词。
-  Future<SourceDebugResult> run(int sourceId, String key) async {
+  Future<SourceDebugResult> run(
+    int sourceId,
+    String key, {
+    bool fullBody = false,
+  }) async {
     final source = _fetch.requireSource(sourceId);
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
@@ -101,6 +113,7 @@ class SourceDebugService {
     final watch = Stopwatch()..start();
     final entries = <SourceDebugEntry>[];
     final captures = <SourceDebugCapture>[];
+    final outputs = <String, Object?>{};
     var lastStage = '调试';
 
     void log(
@@ -121,9 +134,20 @@ class SourceDebugService {
 
     // 只收本次书源的响应：阅读器/预取可能在同时抓别的源。
     final previousSink = _fetch.debugSink;
+    final previousLogSink = _fetch.debugLogSink;
+    final previousMaxBodyChars = _fetch.debugMaxBodyChars;
+    if (fullBody) _fetch.debugMaxBodyChars = null;
     _fetch.debugSink = (capture) {
       if (capture.sourceUrl != source.bookSourceUrl) return;
       captures.add(capture);
+    };
+    _fetch.debugLogSink = (level, message) {
+      entries.add(SourceDebugEntry(
+        level: level == 'error' ? 'error' : 'info',
+        stage: lastStage,
+        message: 'java.log: $message',
+        timeMs: watch.elapsedMilliseconds,
+      ));
     };
 
     var ok = true;
@@ -133,6 +157,7 @@ class SourceDebugService {
         source: source,
         sourceId: sourceId,
         log: log,
+        outputs: outputs,
       );
       await runner.dispatch(trimmed);
       log('调试', '︽调试完成');
@@ -154,12 +179,15 @@ class SourceDebugService {
       log(lastStage, '✗ $e', level: 'error');
     } finally {
       _fetch.debugSink = previousSink;
+      _fetch.debugLogSink = previousLogSink;
+      _fetch.debugMaxBodyChars = previousMaxBodyChars;
     }
 
     return SourceDebugResult(
       ok: ok,
       entries: entries,
       captures: captures,
+      outputs: outputs,
       elapsedMs: watch.elapsedMilliseconds,
     );
   }
@@ -180,12 +208,14 @@ class _Runner {
     required this.source,
     required this.sourceId,
     required this.log,
+    required this.outputs,
   });
 
   final SourceFetchService fetch;
   final BookSource source;
   final int sourceId;
   final _Log log;
+  final Map<String, Object?> outputs;
 
   Future<void> dispatch(String key) async {
     if (isAbsUrl(key)) {
@@ -222,6 +252,11 @@ class _Runner {
     final results = await fetch.search(sourceId, keyword, 1);
     watch.stop();
     log('搜索', '︽搜索页解析完成', elapsedMs: watch.elapsedMilliseconds);
+    outputs['search'] = <String, Object?>{
+      'keyword': keyword,
+      'count': results.length,
+      'items': [for (final book in results) book.toJson()],
+    };
     if (results.isEmpty) {
       throw const LegadoException(
         ErrorCode.invalid,
@@ -242,6 +277,11 @@ class _Runner {
     final results = await fetch.explore(sourceId, url, 1);
     watch.stop();
     log('发现', '︽发现页解析完成', elapsedMs: watch.elapsedMilliseconds);
+    outputs['explore'] = <String, Object?>{
+      'url': url,
+      'count': results.length,
+      'items': [for (final book in results) book.toJson()],
+    };
     if (results.isEmpty) {
       throw const LegadoException(ErrorCode.invalid, '发现页没有解析出书籍');
     }
@@ -266,6 +306,10 @@ class _Runner {
     );
     watch.stop();
     log('详情', '︽详情页解析完成', elapsedMs: watch.elapsedMilliseconds);
+    outputs['info'] = <String, Object?>{
+      'bookUrl': bookUrl,
+      'fields': info,
+    };
     log(
       '详情',
       '⇒书名「${info['name'] ?? ''}」 · 作者「${info['author'] ?? ''}」'
@@ -281,6 +325,12 @@ class _Runner {
     final chapters = await fetch.debugToc(source, tocUrl, bookUrl);
     watch.stop();
     log('目录', '︽目录页解析完成', elapsedMs: watch.elapsedMilliseconds);
+    outputs['toc'] = <String, Object?>{
+      'tocUrl': tocUrl,
+      'bookUrl': bookUrl,
+      'count': chapters.length,
+      'chapters': [for (final chapter in chapters) chapter.toRow()],
+    };
     // 原版过滤卷名（`isVolume && url.startsWith(title)`）：那些不是正文章节。
     final body = chapters
         .where((chapter) => !(chapter.isVolume && chapter.url.startsWith(chapter.title)))
@@ -314,6 +364,15 @@ class _Runner {
     watch.stop();
     log('正文', '︽正文页解析完成', elapsedMs: watch.elapsedMilliseconds);
     final text = _plainText(content.html);
+    outputs['content'] = <String, Object?>{
+      'chapterUrl': chapterUrl,
+      'bookUrl': bookUrl,
+      'title': content.title,
+      'textLength': text.length,
+      'text': text,
+      'html': content.html,
+      'images': content.images,
+    };
     log(
       '正文',
       '⇒正文 ${text.length} 字'

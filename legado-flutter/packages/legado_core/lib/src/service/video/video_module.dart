@@ -362,14 +362,19 @@ class VideoModule extends CoreModule {
     // ---- 调试域 ----
     registry.method(
       'Video.Debug.Run',
-      (args) async => (await debug.run(
-        asText(arg(args, 0)),
-        asText(arg(args, 1)),
-      ))
-          .toJson(),
-      params: const ['sourceUrl string', 'key string'],
+      (args) async {
+        final options = asMap(arg(args, 2));
+        return (await debug.run(
+          asText(arg(args, 0)),
+          asText(arg(args, 1)),
+          fullBody: asBool(options['fullBody']),
+        ))
+            .toJson();
+      },
+      params: const ['sourceUrl string', 'key string', 'options Map?'],
       doc: '按调试入口真跑链路（列表→详情含选集→首集取流），返回日志 entries、'
-          '每步原始响应 steps（正文截断 8KB）与最后一步结构化 result',
+          '每步原始请求/响应 steps、每步实际输出 outputs 与最后一步 result；'
+          'options.fullBody=true 时不截断响应原文',
     );
 
     // ---- 观看历史（V3 页面消费）----

@@ -134,6 +134,18 @@ class SourceModule extends CoreModule {
       params: const ['ids int[]', 'items Map'],
       doc: '结构校验，不联网',
     );
+    registry.method(
+      'Source.ValidateRaw',
+      (args) async => [
+        for (final result in service.validateRaw(
+          asText(arg(args, 0)),
+          asMap(arg(args, 1)),
+        ))
+          result.toJson(),
+      ],
+      params: const ['raw string', 'items Map?'],
+      doc: '直接校验源 JSON 文本（不入库、不联网），返回 issues[{level,field,message}]',
+    );
 
     // ---- 分组 ----
     registry.method(

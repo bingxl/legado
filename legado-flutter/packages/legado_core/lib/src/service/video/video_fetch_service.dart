@@ -68,6 +68,9 @@ class VideoFetchService {
   /// 调试打点：非空时各步抓到的原始响应交给它（`Video.Debug.Run` 用）。
   void Function(VideoDebugCapture capture)? debugSink;
 
+  /// 调试捕获里响应正文的截断长度；默认 8192（UI 用），null 表示完整输出。
+  int? debugMaxBodyChars = 8192;
+
   void _emitCapture({
     required VideoSource source,
     required String stage,
@@ -86,6 +89,14 @@ class VideoFetchService {
       statusCode: response.statusCode,
       body: body,
       elapsedMs: elapsedMs,
+      requestMethod: response.requestMethod,
+      requestUrl: (response.requestUri ?? response.finalUri).toString(),
+      requestHeaders: response.requestHeaders,
+      requestBody: response.requestBody == null || response.requestBody!.isEmpty
+          ? ''
+          : utf8.decode(response.requestBody!, allowMalformed: true),
+      responseHeaders: response.headers,
+      maxBodyChars: debugMaxBodyChars,
     ));
   }
 

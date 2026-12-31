@@ -36,14 +36,19 @@ class SourceDebugModule extends CoreModule {
 
     registry.method(
       'SourceDebug.Run',
-      (args) async => (await service.run(
-        asInt(arg(args, 0)),
-        asText(arg(args, 1)),
-      ))
-          .toJson(),
-      params: const ['sourceID int', 'key string'],
+      (args) async {
+        final options = asMap(arg(args, 2));
+        return (await service.run(
+          asInt(arg(args, 0)),
+          asText(arg(args, 1)),
+          fullBody: asBool(options['fullBody']),
+        ))
+            .toJson();
+      },
+      params: const ['sourceID int', 'key string', 'options Map?'],
       doc: '按调试入口真跑一条链路（详情/发现/目录/正文/搜索），'
-          '返回日志条目与各步原始响应；key 语义对齐原版 Debug.startDebug',
+          '返回日志 entries、每步原始请求/响应 steps 与每步实际输出 outputs；'
+          'options.fullBody=true 时不截断响应原文；key 语义对齐原版 Debug.startDebug',
     );
   }
 }

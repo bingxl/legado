@@ -171,6 +171,10 @@ class HttpResponse {
     required this.finalUri,
     this.charsetHint,
     this.elapsed,
+    this.requestMethod = 'GET',
+    this.requestUri,
+    this.requestHeaders = const {},
+    this.requestBody,
   });
 
   /// HTTP 状态码。
@@ -190,6 +194,18 @@ class HttpResponse {
 
   /// 本次请求耗时（含重试）。
   final Duration? elapsed;
+
+  /// 最终一跳实际发出的请求方法（调试捕获用于还原原始请求）。
+  final String requestMethod;
+
+  /// 最终一跳实际发出的地址（重定向后可能与 [finalUri] 相同）。
+  final Uri? requestUri;
+
+  /// 最终一跳实际发出的请求头（含默认头、书源头、Cookie）。
+  final Map<String, String> requestHeaders;
+
+  /// 最终一跳实际发出的请求体字节。
+  final List<int>? requestBody;
 
   final Map<String, String> _textCache = {};
 
@@ -407,6 +423,10 @@ class LegadoHttpClient {
           finalUri: resp.finalUri,
           charsetHint: request.charset,
           elapsed: sw.elapsed,
+          requestMethod: resp.requestMethod,
+          requestUri: resp.requestUri,
+          requestHeaders: resp.requestHeaders,
+          requestBody: resp.requestBody,
         );
       } on CloudflareChallengeException {
         // 反爬拦截是「明确的业务结果」，不该被当成网络故障重试。
@@ -530,6 +550,20 @@ class LegadoHttpClient {
 
     while (true) {
       final prepared = _buildHeaders(uri, request.headers);
+
+      /// 记录最终一跳真正发出的请求（含重定向后的地址、合并后的头与 body）。
+      /// 调试捕获靠它还原「原始请求」，而不是只拿到最终响应。
+      _Resolved done(_RawResponse raw, Uri finalUri) => _Resolved(
+            raw.statusCode,
+            raw.headers,
+            raw.bodyBytes,
+            finalUri,
+            requestMethod: method,
+            requestUri: finalUri,
+            requestHeaders: prepared,
+            requestBody: body,
+          );
+
       if (logging) {
         _log.fine(
           '→ $method ${sanitizeUri(uri)} '
@@ -588,12 +622,12 @@ class LegadoHttpClient {
             if (logging) {
               _log.warning('重定向次数超过 $maxRedirects：${request.safeUri}');
             }
-            return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+            return done(raw, uri);
           }
           redirects++;
           final next = _resolveLocation(uri, location);
           if (next == null) {
-            return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+            return done(raw, uri);
           }
           // 303 一律转 GET；301/302 对 POST 降级为 GET（浏览器行为）。
           if ((raw.statusCode == 303 ||
@@ -637,25 +671,25 @@ class LegadoHttpClient {
           if (cookie.isEmpty) {
             // 宿主没拿到 cf_clearance：重试必然还是挑战页，直接用渲染结果。
             if (pendingChallengeBody != null) {
-              return _fromText(uri, pendingChallengeBody);
+              return _fromText(uri, pendingChallengeBody, method, prepared, body);
             }
-            return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+            return done(raw, uri);
           }
           if (logging) {
             _log.info('反爬验证完成，带新凭证重试一次：${sanitizeUri(uri)}');
           }
           continue;
         }
-        return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+        return done(raw, uri);
       }
 
       // 验证过的站点有时凭证仍不生效（绑定 IP / 只有 __cf_bm），
       // 此时用宿主回填的渲染结果兜底，而不是把挑战页当正文返回。
       if (reason != null && pendingChallengeBody != null) {
-        return _fromText(uri, pendingChallengeBody);
+        return _fromText(uri, pendingChallengeBody, method, prepared, body);
       }
 
-      return _Resolved(raw.statusCode, raw.headers, raw.bodyBytes, uri);
+      return done(raw, uri);
     }
   }
 
@@ -838,20 +872,48 @@ class LegadoHttpClient {
     return IOClient(io);
   }
 
-  static _Resolved _fromText(Uri uri, String text) {
+  static   _Resolved _fromText(
+    Uri uri,
+    String text,
+    String method,
+    Map<String, String> requestHeaders,
+    List<int>? requestBody,
+  ) {
     final bytes = utf8.encode(text);
-    return _Resolved(200, const {'content-type': ['text/html; charset=utf-8']}, bytes, uri);
+    return _Resolved(
+      200,
+      const {'content-type': ['text/html; charset=utf-8']},
+      bytes,
+      uri,
+      requestMethod: method,
+      requestUri: uri,
+      requestHeaders: requestHeaders,
+      requestBody: requestBody,
+    );
   }
 }
 
 /// 内部：一跳或最终结果的统一形态。
 class _Resolved {
-  _Resolved(this.statusCode, this.headers, this.bodyBytes, this.finalUri);
+  _Resolved(
+    this.statusCode,
+    this.headers,
+    this.bodyBytes,
+    this.finalUri, {
+    this.requestMethod = 'GET',
+    this.requestUri,
+    this.requestHeaders = const {},
+    this.requestBody,
+  });
 
   final int statusCode;
   final Map<String, List<String>> headers;
   final List<int> bodyBytes;
   final Uri finalUri;
+  final String requestMethod;
+  final Uri? requestUri;
+  final Map<String, String> requestHeaders;
+  final List<int>? requestBody;
 }
 
 /// 解析 3xx 的 Location（可能相对）。
