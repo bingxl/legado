@@ -2,14 +2,14 @@
 
 > 目标：用 Flutter 全量实现原版 legado（`app/`，119 666 行 Kotlin / 813 文件）的全部功能，
 > 非 UI 逻辑收敛为**纯 Dart 包**，既能被 Flutter 进程内调用，也能用 `dart run` 当 CLI 跑。
-> 计划日期：2026-11-18 ／ 分支：`flutter`
+> 计划日期：2026-11-18 ／ 分支：`master`（原 `flutter` 分支已合并回 `master` 并删除）
 
 ## 决策记录（2026-11-18 已定）
 
 | 决策点 | 结论 | 影响 |
 | --- | --- | --- |
 | 书源 JS | **先纯 Dart 子集，规则层留 `JsEngine` 接口可换 QuickJS** | M2 内先做子集；实测覆盖率 <90% 再换 FFI，不动规则层 |
-| Go 目录 | **全删**：`legado-go/` `core/` `hosts/` `dist/` `desktop/` | 分支上不再有任何 Go 代码；desktop（Wails）退场，历史在其他分支可取回 |
+| Go 目录 | **全删**：`legado-go/` `core/` `hosts/` `dist/` `desktop/` | 仓库中不再有任何 Go 代码；desktop（Wails）退场，历史可从 git 提交记录追溯 |
 | 现有 15.5k Dart UI | **整体迁入复用**，只换 transport | `client/` → `legado-flutter/app/`，19 页 + 157 用例保留 |
 | 平台范围 | **Android + Windows 双端** | 平台能力两条线都要做，M7 工作量 +30% |
 

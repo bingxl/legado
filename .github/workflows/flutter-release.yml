@@ -1,6 +1,6 @@
 name: Flutter Release
 
-# 在 flutter 分支上打 tag 并推送时，构建并发布到该 tag 对应的 GitHub Release：
+# 在 master 分支上打 tag 并推送时，构建并发布到该 tag 对应的 GitHub Release：
 # - Android：universal + 分架构 APK（不提供 CLI）
 # - Windows / Linux：legado 软件包（桌面便携包）+ legado CLI 产物
 #
@@ -47,7 +47,7 @@ env:
 
 jobs:
   # tag 本身不属于任何分支（它是独立 ref），所以显式校验 tag 指向的 commit
-  # 是否在 flutter 分支历史里，避免在别的分支误打 tag 触发发布。
+  # 是否在 master 分支历史里，避免在别的分支误打 tag 触发发布。
   verify:
     runs-on: ubuntu-latest
     outputs:
@@ -109,19 +109,19 @@ jobs:
           echo "pubspec_version=$NAME+$CODE" >> "$GITHUB_OUTPUT"
           echo "Version: $NAME ($CODE)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify tag is on flutter branch
+      - name: Verify tag is on master branch
         id: branch
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          git fetch --no-tags origin +refs/heads/flutter:refs/remotes/origin/flutter
+          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
           COMMIT=$(git rev-parse "$TAG^{commit}")
-          if git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/flutter; then
+          if git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/master; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
-            echo "Tag $TAG -> $COMMIT is in flutter branch history."
+            echo "Tag $TAG -> $COMMIT is in master branch history."
           else
             echo "proceed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Tag $TAG is NOT in flutter branch history - skipping release."
+            echo "::warning::Tag $TAG is NOT in master branch history - skipping release."
           fi
 
   build-apk:
@@ -421,7 +421,7 @@ jobs:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: Flutter ${{ needs.verify.outputs.version_name }}
           body: |
-            由 `flutter` 分支的 tag 自动构建。
+            由 `master` 分支的 tag 自动构建。
             版本：`${{ needs.verify.outputs.version_name }}`（versionCode `${{ needs.verify.outputs.version_code }}`）
 
             **Android**（不提供 CLI）

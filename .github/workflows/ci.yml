@@ -1,13 +1,13 @@
 name: CI
 
-# PR 与 push 到 flutter 分支的回归门禁：与 README / 发布工作流共用同一 Flutter 版本。
+# PR 与 push 到 master 分支的回归门禁：与 README / 发布工作流共用同一 Flutter 版本。
 on:
   push:
     branches:
-      - flutter
+      - master
   pull_request:
     branches:
-      - flutter
+      - master
   workflow_dispatch:
 
 permissions:

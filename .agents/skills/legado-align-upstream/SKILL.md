@@ -5,7 +5,8 @@ description: 对照 Kotlin 原版 legado 核实行为语义的流程。当用户
 
 # 语义对齐原版
 
-> 本项目的语义基准是 **Kotlin 原版 legado**，但它不在当前分支。任何"是不是该这样"的问题，
+> 本项目的语义基准是 **Kotlin 原版 legado**，但它不在 `master`（仅保留在 `upstream-original` 分支）。
+> 任何"是不是该这样"的问题，
 > 答案只能来自原版源码，不能来自直觉、也不能来自本文档里以前写过的结论——**以前写下的结论也可能
 > 是错的**（本项目已发生过一次：把原版完整支持的能力误记为"既有语义限制"，导致文档也跟着错）。
 
@@ -37,14 +38,12 @@ description: 对照 Kotlin 原版 legado 核实行为语义的流程。当用户
 ```bash
 # 先检测，已存在则直接复用；用完后不要销毁
 test -d ../legado-original || git worktree add ../legado-original upstream-original
-# 需要看 fork 自研的 Kotlin cli/ 时（upstream-original 没有）：
-test -d ../legado-master || git worktree add ../legado-master master
 ```
 
 - **复用优先**：worktree 常驻仓库外、跨会话保留。每次使用前先 `git worktree list` 或 `test -d` 检测；已存在则直接使用，不要重复 `add`。
 - **用完不销毁**：**禁止执行 `git worktree remove`**，避免下次重复检出与丢失查阅状态。
 - worktree **放在仓库外**（`../legado-original`），不要嵌套进工作区，否则会被当成源码扫描进来。
-- 只读查阅，**绝不把原版代码合回本分支**；若 worktree 存在，可先用 `git -C ../legado-original status --porcelain` 确认无本地改动。
+- 只读查阅，**绝不把原版代码合回 `master`**；若 worktree 存在，可先用 `git -C ../legado-original status --porcelain` 确认无本地改动。
 
 ## 3. 定位实现
 

@@ -25,7 +25,7 @@ legado-flutter/
 └── app/                # Flutter 应用（Android / Windows / Linux），只负责 UI 与平台通道
 ```
 
-- `app/`（Kotlin 原版）与其它的原版代码**不在本分支**；本分支只包含 Flutter 主线。
+- `app/`（Kotlin 原版）与其它的原版代码**不在 `master`**；本仓库主线只包含 Flutter 实现。
 - 全部具体书源 / 视频源与站点笔记在根目录 `sources/`，为私有 git submodule（`bingxl/legado-private-sources`）；
   以后制作、编辑的源一律落在该 submodule 中。克隆后需执行 `git submodule update --init --recursive`。
 - 文档：
@@ -43,22 +43,21 @@ legado-flutter/
 
 ## 二、与上游原版 Legado 的关系
 
-本项目是 [gedoor/legado](https://github.com/gedoor/legado) 的一个 fork，分支为 `flutter`。
+本项目是 [gedoor/legado](https://github.com/gedoor/legado) 的一个 fork，默认分支为 `master`。
 
 | 参考对象 | 位置 | 说明 |
 | --- | --- | --- |
 | **上游原版项目** | https://github.com/gedoor/legado | Kotlin Android 应用，书源规则与语义的**权威基准** |
 | 上游快照 | 本仓库 `upstream-original` 分支 | gedoor/legado @ `a694b9c` 的原始代码快照 |
-| fork 主分支 | `master` / `origin/master` | 保留上游形态（含自研的 Kotlin `cli/`） |
-| 当前主线 | `flutter` 分支 | 本仓库的默认开发分支，只含 Flutter 实现 |
+| 当前主线 | `master` / `origin/master` | 本仓库默认开发分支，只含 Flutter 实现 |
 
 **语义对齐原则**：书源规则引擎的行为以原版 Kotlin 为准（解析、URL、JS 扩展等逐条对齐）。
-由于原版代码不在本分支，需要对照语义时用 git worktree 拉取查阅，不要把原版代码合回本分支：
+由于原版代码不在 `master`，需要对照语义时用 git worktree 拉取 `upstream-original` 查阅，
+不要把原版代码合回 `master`：
 
 ```bash
 # 先检测，已存在直接复用；用完不要销毁，常驻以便跨会话查阅
 test -d ../legado-original || git worktree add ../legado-original upstream-original   # 原版 Android / 规则引擎 / Gradle
-test -d ../legado-master || git worktree add ../legado-master master                 # 仅当需要看 Kotlin cli/ 时
 ```
 
 书源 JSON 与原版 100% 兼容：原版导出的 `bookSource.json` 可原样导入使用。
@@ -160,7 +159,7 @@ dart build cli -t bin/legado.dart -o <输出目录>            # 产物在 <输�
 
 ### 4.5 发布
 
-`.github/workflows/flutter-release.yml` 在 `flutter` 分支打 tag 时自动构建并发布到 GitHub Release：
+`.github/workflows/flutter-release.yml` 在 `master` 分支打 tag 时自动构建并发布到 GitHub Release：
 
 - **Android**：universal + 分架构 APK（不提供 CLI）。
 - **Windows / Linux**：应用软件包（`legado-flutter-<version>-<platform>-<arch>.zip|tar.gz`）
@@ -200,7 +199,7 @@ dart build cli -t bin/legado.dart -o <输出目录>            # 产物在 <输�
 
 ## 七、AI 开发声明
 
-本仓库 `flutter` 分支（纯 Dart 内核 + Flutter UI 的重写实现）由 AI 辅助开发完成，特此如实说明：
+本仓库 `master` 分支（纯 Dart 内核 + Flutter UI 的重写实现）由 AI 辅助开发完成，特此如实说明：
 
 - **代码与文档**：绝大部分实现代码、书源语法文档、软件使用文档及本 README 由 AI 编写，经人工审阅后合入。
 - **语义基准**：书源规则引擎的行为以原版 Legado（Kotlin，见 `upstream-original` 分支）为准逐条对齐，AI 产出不得偏离原版语义。

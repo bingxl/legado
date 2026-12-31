@@ -1,16 +1,15 @@
 # AGENTS.md
 
-> **本分支（`flutter`）只包含 Flutter 主线**：`legado-flutter/` —— 纯 Dart 内核 + Flutter 应用，
-> 全量重写阅读器功能。本分支不再携带任何 Kotlin 原版代码、文档或构建体系。
+> **本仓库只保留两条分支**：
+> - `master` —— Flutter 主线：`legado-flutter/`（纯 Dart 内核 + Flutter 应用），全量重写阅读器功能，
+>   不携带任何 Kotlin 原版代码、文档或构建体系。
+> - `upstream-original` —— 上游 gedoor/legado 原版快照（含 `app/`、`modules/`、Gradle 体系及原版文档），
+>   仅作功能与语义基准保留。
 >
-> **原软件（Kotlin 原版 legado，119k 行）不在本分支**，作为功能与语义基准保留在：
-> - `upstream-original` 分支 —— 上游 gedoor/legado 快照（含 `app/`、`modules/`、Gradle 体系及原版文档）。
-> - `master` / `archive/wails-v3` 分支 —— 另含 fork 自研的 Kotlin `cli/`（`upstream-original` 没有）。
->
-> **需要对照原版语义时，先检测 worktree 是否存在，不存在再拉取；用完后不要销毁，也不要把原版代码合回本分支**：
+> **原软件（Kotlin 原版 legado，119k 行）不在 `master`**。需要对照原版语义时，先检测 worktree 是否存在，
+> 不存在再拉取；用完后不要销毁，也不要把原版代码合回 `master`：
 > ```bash
 > test -d ../legado-original || git worktree add ../legado-original upstream-original   # 原版 Android/规则引擎/Gradle
-> test -d ../legado-master || git worktree add ../legado-master master                 # 仅当需要看 Kotlin cli/ 时
 > ```
 > worktree 常驻仓库外（如 `../legado-original`）跨会话复用，禁止执行 `git worktree remove`；也不要嵌套进本工作区，避免被当成源码扫描进来。
 >
@@ -24,17 +23,17 @@
 >   改完在 submodule 内提交，再回主仓库更新 gitlink。
 > - `docs/flutter-全量迁移规划.md` —— 迁移计划、里程碑与功能缺口（含换机构建 §八）。
 >
-> 本分支已移除的历史栈：`legado-go/`、`core/`、`hosts/`、`desktop/`（Go/Wails）、
+> 历史栈已从仓库移除：`legado-go/`、`core/`、`hosts/`、`desktop/`（Go/Wails）、
 > Kotlin 原版 `app/`、`modules/`、`cli/` 与 Gradle 体系、书源研究文档与逆向工具。
 > 遇到提到 desktop / hosts / `go build` / `wails3` / `task` / `gradlew` / 原版 `app/` 的历史资料，
-> 一律视为**已移出本分支**，仅作参考，按上文 worktree 方式到对应分支查阅。
+> 一律视为**已移出本仓库**，仅作参考；原版 Kotlin 源码可按上文 worktree 方式到 `upstream-original` 查阅。
 
 ## Project Overview
 
-Legado 是一个小说/电子书阅读器。本分支以 Flutter 全量重写原 Kotlin 版全部功能：
+Legado 是一个小说/电子书阅读器。`master` 以 Flutter 全量重写原 Kotlin 版全部功能：
 业务与非 UI 逻辑沉淀在纯 Dart 内核 `legado_core`，Flutter 应用只负责 UI 与平台通道。
-测试基线与语义对齐仍以 Kotlin 原版为准，但**原版源码不在本分支**——需要核对时按顶部
-worktree 方式拉取 `upstream-original`（Kotlin `cli/` 看 `master`）。
+测试基线与语义对齐仍以 Kotlin 原版为准，但**原版源码不在 `master`**——需要核对时按顶部
+worktree 方式拉取 `upstream-original`。
 
 ## Build Commands
 
@@ -77,7 +76,7 @@ Flutter 的 Android 构建走 Gradle，因此仍需 JDK 25；版本组合已实�
     需在 `Settings > Build > Build Tools > Gradle > Gradle JDK` 手动选同一个 JDK 25。
 - Android 模块的字节码目标保持在 17（D8 不认 class 69）；如构建报
   `Inconsistent JVM-target compatibility`，在 `legado-flutter/app/android/app/build.gradle.kts`
-  显式钉 `jvmTarget = JVM_17`。Kotlin 原版的对应约束见 `upstream-original` 分支，本分支不再构建它。
+  显式钉 `jvmTarget = JVM_17`。Kotlin 原版的对应约束见 `upstream-original` 分支，`master` 不再构建它。
 
 ### Flutter（主线）
 
@@ -145,10 +144,10 @@ dart build cli -t bin/legado.dart -o <输出目录>   # 独立 CLI：<输出目�
   `net`、`js`（QuickJS）、`store`（SQLite/DAO）、`service`（业务服务）、`format`、`kernel`。
 - `legado-flutter/packages/legado_cli/` — Dart CLI 宿主，无 UI，直接调内核。
 - `legado-flutter/app/` — Flutter 应用：`lib/features/{book,explore,reader,rss,search,settings,shelf,shell,source,tools}`、
-  `lib/core`（路由等共享设施）；平台目录 `android/` / `windows/`。
+  `lib/core`（路由等共享设施）；平台目录 `android/` / `windows/` / `linux/`。
 
-Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modules/web`、`cli/`）不在本分支，
-需要查阅时用顶部 worktree 方式拉取 `upstream-original` / `master`。
+Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modules/web`、`cli/`）不在 `master`，
+需要查阅时用顶部 worktree 方式拉取 `upstream-original`。
 
 ## Skills（项目级作业指导）
 
@@ -189,7 +188,7 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
   （脚本、日志、截图、临时 APK、导出数据、临时数据库、一次性 dart/py 脚本等）一律写到仓库
   根目录 `tmp/` 下（已在 `.gitignore` 忽略），禁止散落在仓库根目录或源码目录。
 - **主线用 Flutter + 纯 Dart 内核**：新功能只落在 `legado_core` / `legado-flutter/app`；
-  Kotlin 原版已移出本分支，仅在需要核对语义时按顶部 worktree 方式查阅，不再在此新增功能。
+  Kotlin 原版已移出 `master`，仅在需要核对语义时按顶部 worktree 方式查阅，不再新增功能。
 - **代码只做通用适配，站点/书源独有特性写进书源，不写进软件**（铁律）：App 与内核实现的是
   "适配任意书源"的通用能力，不得为实现某一个站点而在代码里硬编码其域名、CSS 类名、字段名、
   token 键名、接口路径等专属知识。典型反例：在 App 里写死 `localStorage` 的键
@@ -244,5 +243,5 @@ Kotlin 原版的模块结构（`app/`、`modules/book`、`modules/rhino`、`modu
 
 - Flutter workspace 只有一个 lockfile（`legado-flutter/pubspec.lock`），内核/CLI/应用共用，不要单独为某个包生成 lock。
 - 平台相关的 sqlite3 来源配置写在根 `pubspec.yaml` 的 `hooks.user_defines.sqlite3`，改前先读 `docs/flutter-全量迁移规划.md` §八。
-- `.github/workflows/flutter-release.yml` 是本分支唯一的发布工作流（在 `flutter` 分支的 tag 触发，
-  构建 Android APK 与 Windows x64 便携包）；其余原版 CI（Kotlin/Gradle/Cronet/Web）已随原软件移出。
+- `.github/workflows/flutter-release.yml` 是 `master` 唯一的发布工作流（在 `master` 的 tag 触发，
+  构建 Android APK 与 Windows / Linux 应用便携包及 CLI 产物）；其余原版 CI（Kotlin/Gradle/Cronet/Web）已随原软件移出。
