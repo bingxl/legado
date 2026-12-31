@@ -17,29 +17,29 @@ const String _nhHeaders =
 /// nhentai / 哔咔(pica) 两个图片书源的规则离线验证。
 /// 从仓库 sources/ 读取真实书源 JSON，用 mock javaHost 喂合成 API 响应，
 /// 验证「签名 → 请求 → 字段解析」整条链路，不依赖网络与账号。
-Map<String, dynamic> _source(String file) {
-  // 测试进程 cwd 不定，按脚本位置（.../legado_core/test/js/）回溯到仓库 sources/。
+File? _findSourceFile(String file) {
+  // 测试进程 cwd 不定，从当前目录向上找含 sources/<file> 的祖先。
   final base = Directory.current.path.replaceAll(r'\', '/');
-  String path;
   if (base.endsWith('/sources')) {
-    path = '$base/$file';
-  } else {
-    // 从当前目录向上找含 sources/<file> 的祖先。
-    var dir = Directory.current;
-    var found = <String>[];
-    for (var i = 0; i < 6; i++) {
-      final candidate = '${dir.path.replaceAll(r'\', '/')}/sources/$file';
-      if (File(candidate).existsSync()) {
-        found = [candidate];
-        break;
-      }
-      final parent = dir.parent;
-      if (parent.path == dir.path) break;
-      dir = parent;
-    }
-    path = found.isNotEmpty ? found.first : 'sources/$file';
+    final f = File('$base/$file');
+    return f.existsSync() ? f : null;
   }
-  final list = jsonDecode(File(path).readAsStringSync()) as List;
+  var dir = Directory.current;
+  for (var i = 0; i < 6; i++) {
+    final candidate = '${dir.path.replaceAll(r'\', '/')}/sources/$file';
+    final f = File(candidate);
+    if (f.existsSync()) return f;
+    final parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  return null;
+}
+
+Map<String, dynamic> _source(String file) {
+  final f = _findSourceFile(file);
+  if (f == null) throw StateError('找不到 sources/$file');
+  final list = jsonDecode(f.readAsStringSync()) as List;
   return list.first as Map<String, dynamic>;
 }
 
@@ -71,6 +71,11 @@ void expectThrowMessage(String message, String part) {
 }
 
 void main() {
+  // sources/ 是私有 submodule；CI 未检出时跳过依赖真实书源的用例。
+  if (_findSourceFile('nhentai_comic_source.json') == null ||
+      _findSourceFile('pica_comic_source.json') == null) {
+    return;
+  }
   group('nhentai 书源规则', () {
     final src = _source('nhentai_comic_source.json');
     final searchRule = src['ruleSearch'] as Map<String, dynamic>;

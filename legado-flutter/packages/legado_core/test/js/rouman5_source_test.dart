@@ -13,18 +13,23 @@ import 'helpers.dart';
 /// 末两位十六进制 `% 10 + 5`。这条规则属于站点知识，**必须写在书源里** ——
 /// 内核只解析 `{"op":"bandUnshuffle","bands":N}` 这个声明，不认识任何图床特征。
 /// 本用例直接跑仓库 `sources/` 里的真书源，防止哪天有人把算法又挪回 Dart。
-Map<String, dynamic> _source(String file) {
+File? _findSourceFile(String file) {
   var dir = Directory.current;
   for (var i = 0; i < 6; i++) {
     final candidate = '${dir.path.replaceAll(r'\', '/')}/sources/$file';
-    if (File(candidate).existsSync()) {
-      final list = jsonDecode(File(candidate).readAsStringSync()) as List;
-      return list.first as Map<String, dynamic>;
-    }
+    final f = File(candidate);
+    if (f.existsSync()) return f;
     if (dir.parent.path == dir.path) break;
     dir = dir.parent;
   }
-  throw StateError('找不到 sources/$file（cwd=${Directory.current.path}）');
+  return null;
+}
+
+Map<String, dynamic> _source(String file) {
+  final f = _findSourceFile(file);
+  if (f == null) throw StateError('找不到 sources/$file（cwd=${Directory.current.path}）');
+  final list = jsonDecode(f.readAsStringSync()) as List;
+  return list.first as Map<String, dynamic>;
 }
 
 /// 规则层的 `@js:` / `<js>` 由 AnalyzeRule 剥离；直接交给引擎时要手动去壳。
@@ -51,6 +56,8 @@ Future<Object?> _evalDecode(String script, String url) async {
 }
 
 void main() {
+  // sources/ 是私有 submodule；CI 未检出时跳过依赖真实书源的用例。
+  if (_findSourceFile('rouman5_comic_source.json') == null) return;
   final source = _source('rouman5_comic_source.json');
   final ruleContent = source['ruleContent'] as Map<String, dynamic>;
   final decode = _stripJs('${ruleContent['imageDecode']}');

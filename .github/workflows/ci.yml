@@ -74,7 +74,7 @@ jobs:
 
       - name: 内核全量测试（含 no_flutter_import_test）
         working-directory: legado-flutter
-        run: dart test -j 1 packages/legado_core
+        run: timeout 300 dart test -j 1 --reporter expanded --timeout 30s packages/legado_core
 
       - name: 应用静态检查
         working-directory: legado-flutter/app

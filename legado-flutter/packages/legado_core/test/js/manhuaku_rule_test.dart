@@ -24,7 +24,7 @@ List<String> _srcs(String html) => RegExp(r'<img src="([^"]+)"')
     .toList();
 
 /// 从 CWD 向上找仓库根，定位书源文件（`dart test` 可能在 legado-flutter 或包目录下跑）。
-File _sourceFile() {
+File? _sourceFile() {
   var dir = Directory.current;
   for (var i = 0; i < 8; i++) {
     final f = File('${dir.path}/sources/manhuaku_comic_source.json');
@@ -33,11 +33,11 @@ File _sourceFile() {
     if (parent.path == dir.path) break;
     dir = parent;
   }
-  fail('找不到 sources/manhuaku_comic_source.json，CWD=${Directory.current.path}');
+  return null;
 }
 
 Future<String> _ruleScript() async {
-  final raw = jsonDecode(await _sourceFile().readAsString()) as List<Object?>;
+  final raw = jsonDecode(await _sourceFile()!.readAsString()) as List<Object?>;
   final source = raw.first as Map<String, Object?>;
   // 书源文件里 ruleContent 既可能是内联对象，也可能是 JSON 字符串。
   final rawRule = source['ruleContent'];
@@ -56,6 +56,8 @@ Future<List<String>> _run(String pageHtml) async {
 }
 
 void main() {
+  // sources/ 是私有 submodule；CI 未检出时跳过依赖真实书源的用例。
+  if (_sourceFile() == null) return;
   test('括号内首个字面量为空串时取 || 右值，而不是拼出双斜杠', () async {
     const html = '''
 <script>
