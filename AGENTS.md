@@ -109,10 +109,13 @@ dart build cli -t bin/legado.dart -o <输出目录>   # 独立 CLI：<输出目�
 
 - 内核约束：`legado_core` 只能依赖纯 Dart 包，**不得出现 `flutter` / `dart:ui`**；
   新增依赖后跑 `dart test packages/legado_core/test/no_flutter_import_test.dart`。
-- sqlite3 分平台取源（见根 `pubspec.yaml` 的 `hooks`）：Android / Linux 用 `third_party/sqlite`
-  的 amalgamation 本地编译（Android 系统 `libsqlite3.so` 不对应用开放；Linux 发布包自带 SQLite，
-  不依赖 `libsqlite3-dev`）；其它平台用系统库（Windows 用 `winsqlite3.dll`，macOS 用系统
-  `libsqlite3.dylib`），不下载。换机构建坑见 `docs/flutter-全量迁移规划.md` §八。
+- sqlite3 分平台取源（见根 `pubspec.yaml` 的 `hooks`）：Android 用 `third_party/sqlite`
+  的 amalgamation 本地编译（系统 `libsqlite3.so` 不对应用开放）；其它平台用系统库
+  （Windows 用 `winsqlite3.dll`，Linux 需 `libsqlite3-dev`，macOS 用系统
+  `libsqlite3.dylib`），不下载。Linux 发布打包时由发布工作流临时追加 `linux: source`，
+  让产物自带 `libsqlite3.so`（不要永久写进根 pubspec：`dart test` 复用的
+  `native_assets.yaml` 里绝对路径指向 `dart run` 的临时目录，bundled 会让 CI 测试解析失败）。
+  换机构建坑见 `docs/flutter-全量迁移规划.md` §八。
 - **Linux / macOS 桌面不打包内嵌 WebView**：上游 `flutter_inappwebview_linux` 依赖的 WPE WebKit
   在 Ubuntu 24.04 官方源已移除；上游 `flutter_inappwebview_macos` 6.2.0-beta.3 在当前
   Xcode / macOS SDK 下编译失败，且 macOS 桌面尚未接入验证。根 `pubspec.yaml` 用

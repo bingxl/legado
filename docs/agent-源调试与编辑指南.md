@@ -315,7 +315,7 @@ dart pub get
 dart build cli -t packages/legado_cli/bin/legado.dart -o <输出目录>
 ```
 
-产物位于 `<输出目录>/bundle/bin/legado(.exe)` 与 `<输出目录>/bundle/lib/`。Linux 默认按源码编译 SQLite 并随产物打包（根 `pubspec.yaml` 的 sqlite3 hooks 已配置 `linux: source`），产物可脱离 `libsqlite3-dev` 运行。
+产物位于 `<输出目录>/bundle/bin/legado(.exe)` 与 `<输出目录>/bundle/lib/`。Linux 发布包由发布工作流在构建前把根 `pubspec.yaml` 的 sqlite3 hooks 临时加上 `linux: source`，因此自带 SQLite 与 QuickJS、可脱离 `libsqlite3-dev` 运行；本地重建若同样要求自带 SQLite，按同样方式临时加一行 `linux: source` 再构建，日常开发/测试保持默认系统库（Linux 需装 `libsqlite3-dev`）。
 
 **进阶参考**（仅在需要查字段细节时阅读）：
 - `legado-flutter/docs/书源字段表.md` —— 书源字段完整契约、请求头优先级、`imageDecode`

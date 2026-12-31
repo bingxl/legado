@@ -24,18 +24,21 @@ dependency_overrides:
 # 同时 Android 系统 libsqlite3.so 不对应用开放（不在 public_libraries.txt），
 # Windows 本机编译又会因 vswhere 输出的中文 VS 描述被 GBK 控制台编码搅坏而崩溃。
 # 所以分平台走不同来源（需要 sqlite3 ≥3.9.1 的按平台 source 配置）：
-# - android / linux: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，来自
-#   sqlite.org 而非 GitHub）本地编译：Android 系统库不对应用开放，Linux 发布包自带
-#   SQLite 后不依赖用户安装 libsqlite3-dev（只装运行时 libsqlite3.so.0 时缺 .so 符号链接）；
-# - 其它平台（Windows CLI / dart test / macOS）: system —— Windows 加载系统自带的
-#   winsqlite3.dll，macOS 加载系统 libsqlite3.dylib，dart test 走系统库不下载、不编译，
-#   也避免 dart test 下 bundled 产物落在已清理的临时目录导致加载失败。
+# - android: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，来自
+#   sqlite.org 而非 GitHub）本地编译，NDK clang 由 Flutter 钩子输入直接提供；
+#   Android 系统 libsqlite3.so 不对应用开放（不在 public_libraries.txt）。
+# - 其它平台（Windows CLI / dart test / Linux 开发测试 / macOS）: system —— Windows 加载
+#   系统自带的 winsqlite3.dll，Linux 由 CI 安装 libsqlite3-dev 提供 libsqlite3.so，
+#   macOS 加载系统 libsqlite3.dylib；均不下载、不编译，也避免 dart test 下 bundled
+#   产物落在已清理的临时目录导致 @Native 解析失败（dart test 复用 dart run 生成的
+#   .dart_tool/native_assets.yaml，里面 absolute 路径指向 dart run 的临时目录）。
+#   注意：Linux 发布打包由 .github/workflows/flutter-release.yml 在构建前临时给
+#   source 增加一行 `linux: source`，让发布包自带 libsqlite3.so、不依赖 libsqlite3-dev。
 hooks:
   user_defines:
     sqlite3:
       source:
         android: source
-        linux: source
         default: system
       path: third_party/sqlite/sqlite3.c
       name:

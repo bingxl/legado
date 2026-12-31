@@ -324,6 +324,16 @@ jobs:
           sed -i -E "s/^version: .*/version: ${PUBSPEC_VERSION}/" legado-flutter/app/pubspec.yaml
           grep '^version:' legado-flutter/app/pubspec.yaml
 
+      # 发布包自带 SQLite（libsqlite3.so），用户无需安装 libsqlite3-dev。
+      # 根 pubspec 默认 Linux 走系统库（dart test 复用 native_assets.yaml 时绝对路径
+      # 指向 dart run 临时目录，bundled 会让 CI 测试解析失败），这里仅在发布构建时
+      # 临时追加 linux: source。
+      - name: Enable bundled SQLite for Linux release
+        run: |
+          sed -i '/^        android: source$/a\        linux: source' legado-flutter/pubspec.yaml
+          sed -n '/^hooks:/,/^workspace:/p' legado-flutter/pubspec.yaml
+          grep -q '^        linux: source$' legado-flutter/pubspec.yaml
+
       # Linux 桌面构建依赖 GTK 开发包与 clang/cmake/ninja（Flutter 官方要求）。
       # 不需要 libsecret：本应用的 Linux 插件只有纯 Dart 实现（文件选择 / 路径 / 占位 WebView）。
       - name: Install Linux desktop build dependencies

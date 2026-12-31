@@ -104,10 +104,11 @@ cd legado-flutter
 dart pub get
 ```
 
-sqlite3 分平台取源：Android / Linux 用 `third_party/sqlite` 的 amalgamation 本地编译
-（Android 系统 `libsqlite3.so` 不对应用开放；Linux 发布包自带 SQLite，不依赖用户安装
-`libsqlite3-dev`），其它平台用系统库（Windows 用 `winsqlite3.dll`，macOS 用系统
-`libsqlite3.dylib`），不下载。换机构建的常见坑见 `docs/flutter-全量迁移规划.md` §八。
+sqlite3 分平台取源：Android 用 `third_party/sqlite` 的 amalgamation 本地编译
+（系统 `libsqlite3.so` 不对应用开放）；其它平台默认用系统库（Windows 用
+`winsqlite3.dll`，Linux 需 `libsqlite3-dev`，macOS 用系统 `libsqlite3.dylib`），不下载。
+Linux 发布包在发布工作流构建前临时切到 `linux: source`，产物自带 `libsqlite3.so`，
+用户无需安装开发包。换机构建的常见坑见 `docs/flutter-全量迁移规划.md` §八。
 
 ### 4.3 运行与测试
 
