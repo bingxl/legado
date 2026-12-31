@@ -9,11 +9,16 @@ environment:
 # meta 只是注解包、无二进制，提到 1.19 对 Flutter 侧无影响。
 dependency_overrides:
   meta: ^1.19.0
-  # Linux 桌面不打包内嵌 WebView：上游 flutter_inappwebview_linux 依赖 WPE WebKit，
-  # 而 Ubuntu 24.04 起官方源已移除 wpewebkit 包（CI ubuntu-latest 无法编译）。
-  # 用空占位包替换后 Linux 软件包可正常构建；其它平台仍用各自官方实现。
+  # Linux / macOS 桌面不打包内嵌 WebView：
+  # - Linux：上游 flutter_inappwebview_linux 依赖 WPE WebKit，而 Ubuntu 24.04 起官方源
+  #   已移除 wpewebkit 包（CI ubuntu-latest 无法编译）；
+  # - macOS：上游 flutter_inappwebview_macos 6.2.0-beta.3 在当前 Xcode / macOS SDK 下
+  #   编译失败，且 macOS 尚未接入验证内置 WebView。
+  # 两者都用空占位包替换；Android / Windows / iOS 仍用各自官方实现。
   flutter_inappwebview_linux:
     path: third_party/flutter_inappwebview_linux_stub
+  flutter_inappwebview_macos:
+    path: third_party/flutter_inappwebview_macos_stub
 
 # sqlite3 的构建钩子默认从 GitHub 下载预编译 .so，本机直连 GitHub 会超时；
 # 同时 Android 系统 libsqlite3.so 不对应用开放（不在 public_libraries.txt），

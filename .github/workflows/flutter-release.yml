@@ -17,9 +17,9 @@ name: Flutter Release
 #   CI 仍保留一行 sed 兜底：若本地误加回该键（值是不可移植的 Windows 路径），会被删掉。
 # - build.gradle.kts 钉了 NDK 29.0.14206865，Flutter 3.38 的 Gradle 插件还会
 #   强制要求 CMake 3.22.1，两者都要显式安装。
-# - Linux 桌面不打包内嵌 WebView：上游 flutter_inappwebview_linux 依赖的 WPE WebKit
-#   在 Ubuntu 24.04 官方源已移除，由根 pubspec 的 dependency_overrides 换成占位包；
-#   Linux 上的网页验证/网页登录走「复制地址 + 粘贴请求头」兜底。
+# - Linux / macOS 桌面不打包内嵌 WebView：Linux 上游插件依赖的 WPE WebKit 在 Ubuntu 24.04
+#   官方源已移除，macOS 上游插件在新版 Xcode SDK 下编译失败；两者均由根 pubspec 的
+#   dependency_overrides 换成占位包，网页验证/网页登录走「复制地址 + 粘贴请求头」兜底。
 on:
   push:
     tags:

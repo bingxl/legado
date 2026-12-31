@@ -153,9 +153,11 @@ dart build cli -t bin/legado.dart -o <输出目录>            # 产物在 <输�
   避免把三套 ABI 的 `.so` 都塞进去（可省约 66 MB）。
 - 产物位置：`app/build/app/outputs/flutter-apk/`、`app/build/windows/x64/runner/Release/`、
   `app/build/linux/x64/release/bundle/`、`app/build/macos/Build/Products/Release/legado.app`。
-- Linux 桌面版不打包内嵌 WebView（上游 `flutter_inappwebview_linux` 依赖的 WPE WebKit 在
-  Ubuntu 24.04 官方源已移除，根 `pubspec.yaml` 用 `third_party/flutter_inappwebview_linux_stub`
-  占位）；需要网页验证 / 网页登录的书源在 Linux 上走「复制地址 + 粘贴请求头」兜底。
+- Linux / macOS 桌面版不打包内嵌 WebView（Linux 上游 `flutter_inappwebview_linux` 依赖的
+  WPE WebKit 在 Ubuntu 24.04 官方源已移除；macOS 上游实现在新版 Xcode SDK 下编译失败且尚未
+  接入验证；根 `pubspec.yaml` 用 `third_party/flutter_inappwebview_linux_stub` /
+  `third_party/flutter_inappwebview_macos_stub` 占位）。需要网页验证 / 网页登录的书源在
+  这两个平台走「复制地址 + 粘贴请求头」兜底。
 - 也可在仓库根用 `Taskfile.yml`（`task` 命令）或 `scripts/build.ps1` 一键构建：
   `task apk:armv8`（默认）、`task apk:install`（构建并安装到已连设备）。
 
