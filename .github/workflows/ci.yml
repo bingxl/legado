@@ -35,6 +35,13 @@ jobs:
         working-directory: legado-flutter
         run: dart pub get
 
+      # dart test 本身不执行 hooks，干净检出下没有 .dart_tool/native_assets.yaml，
+      # FFI 会退到进程符号查找并因找不到 sqlite3_initialize 大面积失败。
+      # dart run 目标为 CLI 包时会构建宿主 native assets（QuickJS + sqlite3）并生成该清单。
+      - name: 构建宿主 native assets 并冒烟 CLI
+        working-directory: legado-flutter
+        run: dart run legado_cli:legado info
+
       # 项目基线是「零 error」；存量 info/warning 不阻塞门禁。
       - name: 内核静态检查
         working-directory: legado-flutter

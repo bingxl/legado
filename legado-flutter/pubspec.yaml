@@ -14,8 +14,9 @@ dependency_overrides:
 # 同时 Android 系统 libsqlite3.so 不对应用开放（不在 public_libraries.txt），
 # Windows 本机编译又会因 vswhere 输出的中文 VS 描述被 GBK 控制台编码搅坏而崩溃。
 # 所以分平台走不同来源（需要 sqlite3 ≥3.9.1 的按平台 source 配置）：
-# - android: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，来自
-#   sqlite.org 而非 GitHub）本地编译，NDK clang 由 Flutter 钩子输入直接提供；
+# - android / linux: source —— 用 third_party/sqlite 的官方 amalgamation（3.54.1，
+#   来自 sqlite.org 而非 GitHub）本地编译；Android 的 NDK clang 由 Flutter 钩子输入
+#   直接提供，Linux CI 则避免依赖 runner 上不一定存在的 libsqlite3.so 开发文件；
 # - 其它平台（Windows CLI / dart test）: system —— Windows 加载系统自带的
 #   winsqlite3.dll，不下载、不编译。
 hooks:
@@ -23,6 +24,7 @@ hooks:
     sqlite3:
       source:
         android: source
+        linux: source
         default: system
       path: third_party/sqlite/sqlite3.c
       name:
