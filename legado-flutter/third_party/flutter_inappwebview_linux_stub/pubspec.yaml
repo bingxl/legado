@@ -3,7 +3,7 @@
 # 上游 Linux 实现依赖 WPE WebKit（wpe-webkit-2.0 + wpe-platform-2.0），Ubuntu 官方源
 # 自 24.04 起已移除 wpewebkit / wpebackend-fdo 包，GitHub Actions 的 ubuntu-latest
 # 无法直接编译该插件。这里用无原生实现、无 WebView 能力的同名包替换，保证 legado
-# Linux 软件包可以构建；仅影响 Linux 桌面（Android / Windows / macOS 仍使用各自官方实现）。
+# Linux 软件包可以构建；仅影响 Linux 桌面（Android / Windows 仍使用各自官方实现）。
 # Linux 桌面不提供内嵌 WebView，Dart 侧由 WebViewBridge.supported 拦截。
 name: flutter_inappwebview_linux
 description: No-op Linux stub for flutter_inappwebview; Linux build ships without embedded WebView.

@@ -28,9 +28,9 @@ class WebViewBridge {
   /// 能力理论上等价但尚未实测，暂按可用处理（失败会退回 `document.cookie`）。
   ///
   /// Linux 桌面不打包内嵌 WebView（上游 flutter_inappwebview_linux 依赖的 WPE WebKit
-  /// 在 Ubuntu 24.04 官方源已移除，用 third_party/flutter_inappwebview_linux_stub 占位）；
-  /// macOS 桌面尚未接入验证，暂按不支持处理。两者需要网页验证 / 网页登录时走
-  /// 「复制地址 + 粘贴请求头」兜底，HTTP 请求本身不受影响。
+  /// 在 Ubuntu 24.04 官方源已移除，用 third_party/flutter_inappwebview_linux_stub 占位），
+  /// 暂按不支持处理；需要网页验证 / 网页登录时走「复制地址 + 粘贴请求头」兜底，
+  /// HTTP 请求本身不受影响。
   static bool get supported =>
       Platform.isAndroid || Platform.isWindows || Platform.isIOS;
 

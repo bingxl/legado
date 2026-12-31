@@ -2,24 +2,27 @@ name: Flutter Release
 
 # 在 flutter 分支上打 tag 并推送时，构建并发布到该 tag 对应的 GitHub Release：
 # - Android：universal + 分架构 APK（不提供 CLI）
-# - Windows / Linux / macOS：legado 软件包（桌面便携包）+ legado CLI 产物
+# - Windows / Linux：legado 软件包（桌面便携包）+ legado CLI 产物
 #
-# 产物命名（<version> 为 tag 解析出的版本号，<arch> 为构建机架构）：
-# - legado-flutter-<version>-windows-x64.zip / -linux-x64.tar.gz / -macos-<arch>.zip
-# - legado-cli-<version>-windows-x64.zip / -linux-x64.tar.gz / -macos-<arch>.zip
+# 产物命名（<version> 为 tag 解析出的版本号）：
+# - legado-flutter-<version>-windows-x64.zip / -linux-x64.tar.gz
+# - legado-cli-<version>-windows-x64.zip / -linux-x64.tar.gz
 # CLI 包内为 bin/legado(.exe) 与 lib/（quickjs_bridge 动态库，Linux 另含 libsqlite3.so），
 # 两者必须保持相对位置。
 #
+# macOS 暂不发布（macOS 托管 runner 调度不稳定、桌面端适配成本高），
+# 所以这里不包含 macOS 任务；flutter 应用也只维护 Android / Windows / Linux 工程。
+#
 # 几个不能省的配置：
-# - 桌面应用无法交叉编译，Windows / Linux / macOS 各跑各自的原生 runner。
+# - 桌面应用无法交叉编译，Windows / Linux 各跑各自的原生 runner。
 # - Gradle daemon 的 JDK 由 app/android/gradle/gradle-daemon-jvm.properties 的
 #   toolchainVersion=25 决定；gradle.properties 里不再写 org.gradle.java.home。
 #   CI 仍保留一行 sed 兜底：若本地误加回该键（值是不可移植的 Windows 路径），会被删掉。
 # - build.gradle.kts 钉了 NDK 29.0.14206865，Flutter 3.38 的 Gradle 插件还会
 #   强制要求 CMake 3.22.1，两者都要显式安装。
-# - Linux / macOS 桌面不打包内嵌 WebView：Linux 上游插件依赖的 WPE WebKit 在 Ubuntu 24.04
-#   官方源已移除，macOS 上游插件在新版 Xcode SDK 下编译失败；两者均由根 pubspec 的
-#   dependency_overrides 换成占位包，网页验证/网页登录走「复制地址 + 粘贴请求头」兜底。
+# - Linux 桌面不打包内嵌 WebView：上游 flutter_inappwebview_linux 依赖的 WPE WebKit
+#   在 Ubuntu 24.04 官方源已移除，由根 pubspec 的 dependency_overrides 换成占位包，
+#   网页验证/网页登录走「复制地址 + 粘贴请求头」兜底。
 on:
   push:
     tags:
@@ -75,9 +78,8 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Tag: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
 
-      # Android 的 flutter.versionName/versionCode、Windows 的 FLUTTER_VERSION*
-      # 宏与 macOS 的 CFBundleShortVersionString 都来自 app/pubspec.yaml 的 version，
-      # 所以各构建 job 会在构建前用这里解析出的值改写那一行。
+      # Android 的 flutter.versionName/versionCode 与 Windows 的 FLUTTER_VERSION*
+      # 宏都来自 app/pubspec.yaml 的 version，所以各构建 job 会在构建前用这里解析出的值改写那一行。
       # tag 约定：vX.Y.Z 或 vX.Y.Z+build（前缀 v 可省略）。
       - name: Resolve version from tag
         id: version
@@ -391,88 +393,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-macos:
-    needs: verify
-    if: needs.verify.outputs.proceed == 'true'
-    # 用 Intel runner（产物 macos-x64）：macOS arm64（macos-latest / macos-15）托管 runner
-    # 容量紧张，排队经常超过 15 分钟被 GitHub 取消（"was not acquired by Runner of type
-    # hosted" / capacity constraints）。macos-15-intel 调度稳定；x64 包在 Apple Silicon 上
-    # 可通过 Rosetta 运行。若之后需要原生 arm64 产物，可另加矩阵项并放宽队列等待。
-    runs-on: macos-15-intel
-    env:
-      VERSION: ${{ needs.verify.outputs.version_name }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.verify.outputs.ref }}
-
-      - name: Apply version from tag
-        env:
-          PUBSPEC_VERSION: ${{ needs.verify.outputs.pubspec_version }}
-        run: |
-          sed -i '' -E "s/^version: .*/version: ${PUBSPEC_VERSION}/" legado-flutter/app/pubspec.yaml
-          grep '^version:' legado-flutter/app/pubspec.yaml
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      # 所有 macOS 插件（file_picker_darwin / flutter_tts / path_provider_foundation）都已支持
-      # Swift Package Manager，构建全程走 SPM，不依赖 CocoaPods 与 cdn.cocoapods.org。
-      - name: Enable macOS desktop
-        run: flutter config --enable-macos-desktop
-
-      - name: Fetch workspace dependencies
-        working-directory: legado-flutter
-        run: flutter pub get
-
-      - name: Build macOS release
-        working-directory: legado-flutter/app
-        run: flutter build macos --release
-
-      - name: Build CLI
-        working-directory: legado-flutter/packages/legado_cli
-        run: |
-          rm -rf "$GITHUB_WORKSPACE/tmp/cli"
-          dart build cli -t bin/legado.dart -o "$GITHUB_WORKSPACE/tmp/cli"
-          test -x "$GITHUB_WORKSPACE/tmp/cli/bundle/bin/legado"
-
-      - name: Package and smoke-test app and CLI
-        run: |
-          mkdir -p dist
-          ARCH=$(uname -m)
-          case "$ARCH" in
-            x86_64) ARCH=x64 ;;
-            arm64) ARCH=arm64 ;;
-          esac
-          echo "macOS runner arch: $ARCH"
-
-          app_dir="legado-flutter/app/build/macos/Build/Products/Release/legado.app"
-          test -d "$app_dir" || { echo "Missing macOS app output"; exit 1; }
-          app_zip="dist/legado-flutter-${VERSION}-macos-${ARCH}.zip"
-          ditto -c -k --keepParent "$app_dir" "$app_zip"
-
-          cli_dir="$GITHUB_WORKSPACE/tmp/cli/bundle"
-          ls -l "$cli_dir/bin" "$cli_dir/lib"
-          ls "$cli_dir/lib" | grep -q 'quickjs_bridge\.dylib$' || { echo "Missing quickjs_bridge.dylib"; exit 1; }
-          "$cli_dir/bin/legado" info
-          cli_zip="$(pwd)/dist/legado-cli-${VERSION}-macos-${ARCH}.zip"
-          (cd "$cli_dir" && zip -r -y "$cli_zip" bin lib)
-          ls -lh dist/
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: dist/*.zip
-          if-no-files-found: error
-          retention-days: 7
-
   release:
-    needs: [verify, build-apk, build-windows, build-linux, build-macos]
+    needs: [verify, build-apk, build-windows, build-linux]
     if: needs.verify.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -490,10 +412,8 @@ jobs:
           ls dist/*.apk >/dev/null 2>&1 || { echo "No APK artifact found"; exit 1; }
           ls dist/legado-flutter-*-windows-x64.zip >/dev/null 2>&1 || { echo "No Windows app artifact"; exit 1; }
           ls dist/legado-flutter-*-linux-x64.tar.gz >/dev/null 2>&1 || { echo "No Linux app artifact"; exit 1; }
-          ls dist/legado-flutter-*-macos-*.zip >/dev/null 2>&1 || { echo "No macOS app artifact"; exit 1; }
           ls dist/legado-cli-*-windows-x64.zip >/dev/null 2>&1 || { echo "No Windows CLI artifact"; exit 1; }
           ls dist/legado-cli-*-linux-x64.tar.gz >/dev/null 2>&1 || { echo "No Linux CLI artifact"; exit 1; }
-          ls dist/legado-cli-*-macos-*.zip >/dev/null 2>&1 || { echo "No macOS CLI artifact"; exit 1; }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -515,10 +435,6 @@ jobs:
             **Linux x64**
             - `legado-flutter-*-linux-x64.tar.gz`：便携版，解压后运行 `legado`（自带 SQLite 与 QuickJS）
             - `legado-cli-*-linux-x64.tar.gz`：CLI，解压后运行 `bin/legado`
-
-            **macOS**
-            - `legado-flutter-*-macos-<arch>.zip`：应用包，解压后运行 `legado.app`
-            - `legado-cli-*-macos-<arch>.zip`：CLI，解压后运行 `bin/legado`
 
             若未配置签名 secrets，APK 沿用工程现有的 debug 签名；桌面端产物未做代码签名/公证。
           files: |

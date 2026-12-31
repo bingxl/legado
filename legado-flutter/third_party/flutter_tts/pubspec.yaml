@@ -1,8 +1,6 @@
 # Vendored fork of flutter_tts 4.2.5 (upstream: https://github.com/dlutton/flutter_tts).
-# Trimmed to the platforms this app ships (Android / Windows / macOS); the Android Gradle
-# script is migrated to AGP 9 Built-in Kotlin (see android/build.gradle). The macOS
-# implementation is copied from upstream 4.2.5 and packaged for Swift Package Manager
-# (macos/flutter_tts/Package.swift) so no CocoaPods/CDN access is needed at build time.
+# Trimmed to the platforms this app ships (Android / Windows); the Android Gradle
+# script is migrated to AGP 9 Built-in Kotlin (see android/build.gradle).
 name: flutter_tts
 description: A flutter plugin for Text to Speech.  This plugin is supported on iOS, macOS, Android, Web, & Windows.
 version: 4.2.5
@@ -23,8 +21,6 @@ flutter:
         supportedVariants:
           - uwp
           - win32
-      macos:
-        pluginClass: FlutterTtsPlugin
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

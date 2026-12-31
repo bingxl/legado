@@ -4,14 +4,13 @@
 #   pwsh -File scripts/build.ps1                        # Windows release
 #   pwsh -File scripts/build.ps1 -Target android        # Android APK（release）
 #   pwsh -File scripts/build.ps1 -Target linux          # Linux 桌面 release（需在 Linux 上执行）
-#   pwsh -File scripts/build.ps1 -Target macos          # macOS 桌面 release（需在 macOS 上执行）
 #   pwsh -File scripts/build.ps1 -Target cli            # 独立 CLI（bundle 目录，bin/legado + lib/）
 #   pwsh -File scripts/build.ps1 -Configuration debug
 #
 # 与旧版的差别：不再有 Go core、不再有 gomobile/AAR/NDK。
 # 「同一套 Dart 代码 + 一条 flutter build」就是全部构建流程。
 param(
-    [ValidateSet('windows', 'android', 'linux', 'macos', 'cli')]
+    [ValidateSet('windows', 'android', 'linux', 'cli')]
     [string]$Target = 'windows',
     [ValidateSet('debug', 'release', 'profile')]
     [string]$Configuration = 'release',
