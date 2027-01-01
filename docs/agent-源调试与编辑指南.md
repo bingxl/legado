@@ -1,8 +1,10 @@
 # Agent 源调试与编辑指南
 
-> **目标**：Agent 只拿到本指南 + `legado` CLI 可执行文件 + 一个源 JSON 文件，即可独立完成书源/视频源的**语法校验、全链路调试、定位修复与交付**，无需阅读项目源码，也无需安装 Dart/Flutter。
+> **目标**：Agent 只拿到本指南 + `legado` CLI 可执行文件 + 一个源 JSON 文件，即可独立完成书源/视频源的**语法校验、全链路调试、定位修复、从零创建与交付**，无需阅读项目源码，也无需安装 Dart/Flutter。
 >
 > **CLI 获取**：从 GitHub Release 下载 `legado-cli-<version>-<platform>-<arch>.zip`（Windows / Linux；Android 与 macOS 不提供），或按 §8 从源码构建。解压后保持 `bin/` 与 `lib/` 同级目录结构，不可单独移动可执行文件。
+>
+> **语法与字段参考**：写规则前先查 §9 的文档索引——书源语法看 `docs/书源语法文档.md`，字段契约看 `legado-flutter/docs/书源字段表.md`，视频源看 `docs/视频源制作指南.md` 与 `docs/视频源字段表.md`。本指南只给流程、命令与坑，不复述语法细节。
 >
 > **红线**：编写/调试源期间**禁止修改项目代码**（`legado_core`、`app/`、`scripts/`、`docs/` 一律不动）。只允许改源 JSON 与站点笔记。若证据表明根因在内核，停下并产出「代码更改计划」交用户确认。
 
@@ -10,13 +12,14 @@
 
 ## 0. 三分钟上手
 
-设 `LEGADO` 为解压后的 CLI 可执行文件绝对路径，例如：
+设 `LEGADO` 为解压后的 CLI 可执行文件绝对路径（**路径按当前环境填写，不要照抄示例**），源文件在私有 submodule `sources/` 内：
 
 ```powershell
 # Windows（解压 legado-cli-*-windows-x64.zip 后）
 $LEGADO = 'C:\Tools\legado-cli-windows-x64\bin\legado.exe'
-# Linux：$LEGADO='.../legado-cli-<platform>/bin/legado'
-$SOURCE = 'C:\Users\bingx\work\code\legado\sources\canovel_book_source.json'
+# Linux：$LEGADO='<解压目录>/bin/legado'
+$SOURCE = '<仓库根>\sources\<站点>_source.json'   # 例：sources\canovel_book_source.json
+$OUT    = '<仓库根>\tmp\debug-out'                # 调试输出统一放仓库根 tmp/（已 gitignore）
 ```
 
 **第一步：静态校验语法（不联网、不入库）**
@@ -30,7 +33,7 @@ $SOURCE = 'C:\Users\bingx\work\code\legado\sources\canovel_book_source.json'
 **第二步：全链路调试（真发请求，记录原始请求/原始返回/每步输出）**
 
 ```powershell
-& $LEGADO source debug $SOURCE '斗破苍穹' --out 'C:\Users\bingx\work\code\legado\tmp\debug-out'
+& $LEGADO source debug $SOURCE '斗破苍穹' --out $OUT
 ```
 
 `--out` 是**强烈建议的必选项**：Windows 控制台代码页会破坏中文，且一次调试的原始响应可达数百 KB。落盘后一律用 Read 工具读文件，不要从 stdout 判读中文内容。
@@ -127,6 +130,14 @@ legado call <Domain.Verb> '[args...]'
 
 用 `legado methods` 列全部方法、`legado methods -d Source` 按域过滤；`legado info --json` 看运行时信息。
 
+### 1.4 `serve`（RPC 服务模式）
+
+```
+legado serve [-p <port>]     # 端口 0 表示随机分配
+```
+
+把内核以 HTTP RPC 服务形式常驻（与 App/MCP 共用同一套 `Domain.Verb` 契约），适合多条命令复用同一个内核实例（避免每次 `call`/`source debug` 重新装配）。普通调试用 `source check` / `source debug` 即可，不必起服务。
+
 ---
 
 ## 2. 调试判定方法（核心工作流）
@@ -150,9 +161,23 @@ legado call <Domain.Verb> '[args...]'
 
 ---
 
-## 3. 从零编写书源（逐步验证）
+## 3. 创建与编辑书源（逐步验证）
 
-每个文件落在 `sources/<站点>_source.json`（私有 submodule，UTF-8 无 BOM，一个源一个文件），每写完一组规则就跑一次 `source debug` 的对应 key 验证，不要一次写完整个 JSON 再试。
+### 3.0 创建流程（从零到交付的最短路径）
+
+**动手前先读两份文档**：规则语法读 `docs/书源语法文档.md`，每个字段填什么读 `legado-flutter/docs/书源字段表.md`；本节只定顺序与关卡。
+
+1. **站点勘察**：确认站点形态（文本 / 音频 / 漫画 / 文件 → `bookSourceType` 枚举）、响应是 HTML 还是 JSON 接口、有无登录或反爬。先查 `sources/docs/书源笔记/` 是否已有同站点笔记（含签名算法、解密流程、已知坑），避免重复踩坑。
+2. **建文件**：在私有 submodule `sources/` 内新建 `<站点>_source.json`（UTF-8 无 BOM，一个源一个文件），填 §3.1 的字段骨架；`header` 先只放浏览器原生 UA。
+3. **逐块实现、逐块验证**（每写完一组规则立刻跑对应 key，不要一次写完整个 JSON 再试）：
+   - `searchUrl` + `ruleSearch` → `source debug <文件> <搜索词>`
+   - `ruleBookInfo` → `source debug <文件> <书籍URL>`
+   - `ruleToc` → `source debug <文件> ++<目录页URL>`（分页目录补 `nextTocUrl` 后用最后一页 URL 复验）
+   - `ruleContent` → `source debug <文件> --<章节URL>`（正文非空、图片能出）
+   - 有发现页再补 `exploreUrl` + `ruleExplore` → `source debug <文件> '<分类名>::<分类地址>'`
+4. **归因与修复**：每一步失败按 §2 判定法看原始请求 / 原始返回 / 每步输出；症状对照 §5 速查表。
+5. **静态校验**：`source check` 必须 `errorCount = 0`；未实现字段对照字段表附录 5（实现状态审计）确认没用。
+6. **交付**：按 §6 清单逐项核对；在 submodule 内提交，再回主仓库更新 `sources` gitlink。
 
 ### 3.1 身份与字段骨架
 
@@ -232,7 +257,11 @@ legado call <Domain.Verb> '[args...]'
 
 ---
 
-## 4. 视频源差异速查
+## 4. 创建与调试视频源
+
+**创建流程以 `docs/视频源制作指南.md` §三的八步流程为准**：勘察与登录判定 → 列表（搜索与发现）→ 详情与 `init` → 目录与选集 → 取流 `streams` → 响应级加密与解密钩子 → 登录与请求头 → 回环验证与交付。每步的写法标准与验收条件以该指南为准；字段填法查 `docs/视频源字段表.md`。文件同样落在私有 submodule `sources/<站点>_video_source.json`，交付走 §6 清单。
+
+CLI 验证命令与书源一致（§1.2），带 `--kind video`；各阶段 key 形态见 §1.2 的视频源 key 表。
 
 字段契约见 `docs/视频源字段表.md`，完整规范见 `docs/视频源制作指南.md`。视频源与书源共用规则引擎、请求头合并、CookieStore 与 QuickJS，但产出的是**候选媒体描述**。
 
@@ -317,7 +346,21 @@ dart build cli -t packages/legado_cli/bin/legado.dart -o <输出目录>
 
 产物位于 `<输出目录>/bundle/bin/legado(.exe)` 与 `<输出目录>/bundle/lib/`。Linux 发布包由发布工作流在构建前把根 `pubspec.yaml` 的 sqlite3 hooks 临时加上 `linux: source`，因此自带 SQLite 与 QuickJS、可脱离 `libsqlite3-dev` 运行；本地重建若同样要求自带 SQLite，按同样方式临时加一行 `linux: source` 再构建，日常开发/测试保持默认系统库（Linux 需装 `libsqlite3-dev`）。
 
-**进阶参考**（仅在需要查字段细节时阅读）：
-- `legado-flutter/docs/书源字段表.md` —— 书源字段完整契约、请求头优先级、`imageDecode`
-- `docs/书源语法文档.md` —— 规则语法、JS 宿主 API、登录与反爬细节
-- `docs/视频源字段表.md`、`docs/视频源制作指南.md` —— 视频源字段与取流/解密验收
+---
+
+## 9. 源语法与字段参考文档索引
+
+写规则、填字段前**必须**查对以下文档；本指南不复述它们的内容，只给流程、命令与坑。
+
+| 要查什么 | 文档 | 说明 |
+|---|---|---|
+| **书源规则语法**（表达式、CSS/XPath/JSONPath/正则、组合符、变量、JS 宿主 API、URL 占位符、登录与反爬、`imageDecode`） | `docs/书源语法文档.md` | 书源语法手册，**写/改任何规则前先查这里**；§3.7「列表字段的作用域」与 §4「变量与函数」最常用 |
+| **书源字段契约**（30 个顶层字段、规则块字段、默认值、`bookSourceType` 枚举、`book.type` 位域、内嵌 JSON 结构、实现状态） | `legado-flutter/docs/书源字段表.md` | 每个字段填什么以它为准；**附录 5 = Dart 侧实现状态审计（哪些字段还没实现，禁止依赖）**，附录 6 = `imageDecode` 写法 |
+| **视频源字段契约**（顶层字段、规则块、`streams` 候选流、解密钩子、登录、错误码） | `docs/视频源字段表.md` | 视频源字段填法与错误码唯一契约 |
+| **视频源制作流程与验收标准**（八步流程、各阶段写法标准、边界与安全标准） | `docs/视频源制作指南.md` | 创建视频源按它的 §三顺序执行 |
+| 书源与视频源的架构关系（共用资产、隐式耦合、统一结论） | `docs/书源与视频源统一架构分析.md` | 需要判断「这个能力书源有、视频源为什么没有」时读 |
+| 可执行作业指导（操作顺序、关卡、症状速查、反爬套路、正则/选择器模式库） | `.agents/skills/legado-source-authoring/`（含 `references/patterns.md`、`references/video-sources.md`） | 有源码环境时优先加载；与本指南互补，本指南面向「只有 CLI」的场景 |
+| 规则引擎求值语义（模式判定顺序、14 条语义陷阱） | `.agents/skills/legado-rule-engine-dev/SKILL.md` | 疑似「引擎行为和预期不一致」时对照，判定是语义还是 bug |
+| 具体站点研究笔记（签名算法、解密流程、已知坑、维护记录） | `sources/docs/书源笔记/`、`sources/docs/视频源笔记/`（私有 submodule） | 动手前先查重；新研究笔记也写在这里，不塞进源 JSON |
+
+**分工口径**：怎么写一条规则 → 语法文档；这个字段填什么、支不支持 → 字段表；按什么顺序做、做到什么程度算过 → 制作指南（视频源）与本指南（书源）；某个站点有什么坑 → 站点笔记。
